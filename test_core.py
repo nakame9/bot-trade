@@ -2,7 +2,7 @@
 import numpy as np
 import pandas as pd
 
-from core import outcomes, signals, trend_h4
+from core import FEE, H2, H4, SLIP, outcomes, outcomes_shock, signals, signals_h4d1, signals_shock, trend_h4
 
 H = pd.Timedelta(hours=1)
 
@@ -68,7 +68,113 @@ def test_outcomes():
     assert out.R2_L.iloc[j] < out.R_L.iloc[j]
 
 
+def test_h4d1_no_lookahead():
+    h1 = make_h1(n=8000, seed=1)  # ~333 days: D1 EMA200 warm-up + room for signals
+    _, d0 = signals_h4d1(h1)
+    assert (d0 != 0).sum() > 5, "vacuous: no signals"
+    for t in pd.date_range(h1.index[6000], periods=20, freq="13h"):
+        _, d1 = signals_h4d1(perturb_from(h1, t))
+        known = d0.index + H4 <= t  # H4 bars closed at or before t
+        assert (d0[known] == d1.reindex(d0.index)[known]).all(), f"H4/D1 leak at {t}"
+
+
+def test_truncate():
+    """Period-end forced exit: with truncate, a trade near the end of M1 data closes at the last minute."""
+    idx = pd.date_range("2024-01-01", periods=10, freq="4h", tz="UTC")
+    h4 = pd.DataFrame({"open": 100.0, "high": 100.2, "low": 99.8, "close": 100.0}, index=idx)
+    mi = pd.date_range(idx[0], periods=10 * 240, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0}, index=mi)
+    f = pd.DataFrame({"rate": [], "mark": []}, index=pd.DatetimeIndex([], tz="UTC"))
+    a = outcomes(h4, m1, f, bar=H4, hold_min=7 * 1440)
+    b = outcomes(h4, m1, f, bar=H4, hold_min=7 * 1440, truncate=True)
+    assert a.R_L.isna().iloc[0] and b.tx_L.iloc[0] == 1 and b.exit_L.iloc[0] == mi[-1] + pd.Timedelta(minutes=1)
+
+
+def test_shock_rule():
+    h1 = make_h1(n=3000, seed=2)
+    h2, d, r = signals_shock(h1)
+    a = r.abs()
+    for i in range(1081, len(a)):  # signal iff |r| > 1,059th smallest of the PREVIOUS 1,080 |r| (current bar excluded)
+        shock = a.iloc[i] > np.sort(a.iloc[i - 1080:i].to_numpy())[1058]
+        assert d.iloc[i] == (-np.sign(r.iloc[i]) if shock else 0), i
+    assert (d != 0).sum() > 3
+    for t in pd.date_range(h1.index[2300], periods=15, freq="7h"):  # no look-ahead
+        _, d1, _ = signals_shock(perturb_from(h1, t))
+        known = d.index + H2 <= t
+        assert (d[known] == d1.reindex(d.index)[known]).all(), f"shock leak at {t}"
+
+
+def test_shock_exit():
+    """Time exit fills at the OPEN of the minute 120 after entry; SL fills at SL level."""
+    idx = pd.date_range("2024-01-01", periods=3, freq="2h", tz="UTC")
+    h2 = pd.DataFrame({"close": [100.0, 100.0, 100.0]}, index=idx)
+    mi = pd.date_range(idx[0], periods=600, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=mi)
+    s = int((idx[0] + H2 + pd.Timedelta(minutes=1) - mi[0]) / pd.Timedelta(minutes=1))
+    m1.iloc[s + 119, m1.columns.get_loc("close")] = 50.0  # close of the minute before must NOT be used
+    m1.iloc[s + 120, m1.columns.get_loc("open")] = 101.0
+    d = pd.Series([1, 0, 0], index=idx)
+    r = pd.Series([-0.02, 0, 0], index=idx)  # R = 2.0, SL = 98 not hit
+    f = pd.DataFrame({"rate": [], "mark": []}, index=pd.DatetimeIndex([], tz="UTC"))
+    out = outcomes_shock(h2, d, r, m1, f)
+    e, x = 100 * (1 + SLIP), 101 * (1 - SLIP)
+    assert abs(out.R_L.iloc[0] - ((x - e) - FEE * (e + x)) / 2.0) < 1e-9 and out.tx_L.iloc[0] == 1
+    m1.iloc[s + 10, m1.columns.get_loc("low")] = 97.0  # SL hit
+    out = outcomes_shock(h2, d, r, m1, f)
+    e, x = 100 * (1 + SLIP), 98 * (1 - SLIP)
+    assert abs(out.R_L.iloc[0] - ((x - e) - FEE * (e + x)) / 2.0) < 1e-9 and out.tx_L.iloc[0] == 0
+
+
+def test_carry_settle():
+    """Flat prices: NAV change = funding received - all fees and slippage (computed by hand)."""
+    from carry import FEE_P, FEE_S, SLIP_P, SLIP_S, settle
+    nav, q, p, fc = 1000.0, 4.5, 100.0, 0.9
+    out, parts = settle(nav, q, p, p, p, p, fc)
+    cost = q * p * (SLIP_S * 2 + SLIP_P * 2) + q * p * (1 + SLIP_S) * FEE_S + q * p * (1 - SLIP_S) * FEE_S         + FEE_P * q * p * (1 - SLIP_P) + FEE_P * q * p * (1 + SLIP_P)
+    assert abs(out - (nav + fc - cost)) < 1e-9 and abs(parts["costs"] + cost) < 1e-9 and parts["price"] == 0
+    up, _ = settle(nav, q, p, p, 2 * p, 2 * p, 0)  # BTC doubles: spot gain offsets perp loss (delta-neutral)
+    assert abs(up - out + fc) < q * p * 0.01
+
+
+def test_orb_calendar_and_dst():
+    from datetime import date
+    from orb import full_sessions, ny
+    ss = set(full_sessions(date(2022, 6, 1), date(2025, 2, 1)))
+    assert date(2024, 11, 29) not in ss and date(2025, 1, 9) not in ss and date(2022, 6, 20) not in ss  # early close, mourning, Juneteenth
+    assert date(2024, 11, 27) in ss and date(2025, 1, 10) in ss
+    assert ny(date(2024, 3, 8), "09:30") == pd.Timestamp("2024-03-08 14:30", tz="UTC")   # EST
+    assert ny(date(2024, 3, 11), "09:30") == pd.Timestamp("2024-03-11 13:30", tz="UTC")  # EDT after DST switch
+
+
+def test_orb_trade():
+    from datetime import date
+    from orb import orb_trades, ny
+    from core import FEE, SLIP
+    d = date(2024, 3, 11)
+    mi = pd.date_range(ny(d, "09:00"), ny(d, "16:30"), freq="1min")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0}, index=mi)
+    m1.loc[ny(d, "09:35"), ["high", "low"]] = [101.0, 99.0]           # range 99..101, stop 100
+    m1.loc[ny(d, "09:54"), ["close"]] = 102.0                          # M5 bar closing 09:55 closes above 101
+    after = mi >= ny(d, "09:55")
+    m1.loc[after, ["open", "high", "low", "close"]] = 102.0
+    m1.loc[ny(d, "11:00"), "high"] = 110.0                             # target hit
+    f = pd.DataFrame({"rate": [], "mark": []}, index=pd.DatetimeIndex([], tz="UTC"))
+    t = orb_trades(m1, f, [d]).iloc[0]
+    fill = 102 * (1 + SLIP); R = fill - 100; x = (fill + R) * (1 - SLIP)
+    assert t.status == "traded" and t.how == "target" and t.entry_time == ny(d, "09:56")
+    assert abs(t.R - (x - fill - FEE * (fill + x)) / R) < 1e-9
+    m1.loc[ny(d, "09:56"), "open"] = 101.0                            # fades back to the range high before entry
+    assert orb_trades(m1, f, [d]).iloc[0].status == "faded before entry"
+
+
 if __name__ == "__main__":
+    test_orb_calendar_and_dst()
+    test_orb_trade()
+    test_carry_settle()
+    test_shock_rule()
+    test_shock_exit()
+    test_h4d1_no_lookahead()
+    test_truncate()
     test_no_lookahead()
     test_h4_boundary()
     test_outcomes()

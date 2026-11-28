@@ -29,22 +29,26 @@ def _get(url):
 
 
 def fetch(symbol="BTCUSDT", interval="1h", start="2023-07-01", end=None, keep=None):
-    """Append closed bars to data/<symbol>_<interval>.csv (incremental, resumable). end: exclusive UTC date."""
+    """Add closed bars to data/<symbol>_<interval>.csv: backfills before the cached range and appends after it. end: exclusive UTC date."""
     DATA.mkdir(exist_ok=True)
     path = DATA / f"{symbol}_{interval}.csv"
     step = STEP_MS[interval]
     old = pd.read_csv(path) if path.exists() else None
-    t = int(old.open_time.iloc[-1]) + step if old is not None else _ms(start)
     stop = min(int(time.time() * 1000), _ms(end) if end else 1 << 62)
+    if old is None:
+        ranges = [(_ms(start), stop)]
+    else:
+        ranges = [(_ms(start), int(old.open_time.iloc[0])), (int(old.open_time.iloc[-1]) + step, stop)]
     rows = []
-    while t < stop:
-        batch = [b for b in _get(f"{API}/klines?symbol={symbol}&interval={interval}&startTime={t}&limit=1500")
-                 if b[6] < stop]  # closed bars, before end
-        if not batch:
-            break
-        rows += batch
-        t = batch[-1][0] + step
-        time.sleep(0.1)
+    for t, until in ranges:
+        while t < until:
+            batch = [b for b in _get(f"{API}/klines?symbol={symbol}&interval={interval}&startTime={t}&limit=1500")
+                     if b[6] < until]  # closed bars, before range end
+            if not batch:
+                break
+            rows += batch
+            t = batch[-1][0] + step
+            time.sleep(0.1)
     new = pd.DataFrame(rows, columns=COLS).drop(columns="ignore")
     if keep:
         new = new[keep]
@@ -64,8 +68,16 @@ def fetch_funding(symbol="BTCUSDT", start="2023-08-01", end=None):
         rows += batch
         t = batch[-1]["fundingTime"] + 1
         time.sleep(0.1)
-    pd.DataFrame(rows)[["fundingTime", "fundingRate"]].drop_duplicates("fundingTime").to_csv(path, index=False)
+    pd.DataFrame(rows)[["fundingTime", "fundingRate", "markPrice"]].drop_duplicates("fundingTime").to_csv(path, index=False)
     return path
+
+
+def load_funding_mark(symbol="BTCUSDT"):
+    """Funding records with markPrice (empty on old records -> NaN; caller fills and flags)."""
+    f = pd.read_csv(DATA / f"{symbol}_funding.csv")
+    return pd.DataFrame({"rate": f.fundingRate.astype(float).values,
+                         "mark": pd.to_numeric(f.get("markPrice"), errors="coerce").values},
+                        index=pd.to_datetime(f.fundingTime, unit="ms", utc=True))
 
 
 def load(symbol="BTCUSDT", interval="1h"):

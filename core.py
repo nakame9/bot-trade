@@ -113,46 +113,53 @@ def space(d, hours=HOLD_H):
     return d.loc[keep]
 
 
-def outcomes(h1, m1, funding, fee=FEE, slip=SLIP, sl_atr=SL_ATR):
-    """Net R of a trade at every H1 bar, both directions.
+def outcomes(h1, m1, funding, fee=FEE, slip=SLIP, sl_atr=SL_ATR, bar=H, hold_min=HOLD_H * 60, truncate=False, only=None):
+    """Net R of a trade at every bar of `h1` (any bar size `bar`, default H1), both directions.
+    funding: Series of rates (cash = rate x entry) or DataFrame with columns rate, mark (cash = rate x mark).
+    truncate: if the M1 data ends before the holding cap, close at the last minute (forced period-end exit).
+    only: optional boolean mask of bars to compute (others NaN).
     Entry: open of the M1 bar starting 60s after the H1 close, adverse slippage. SL 1.5 ATR, TP 2R, exit after 24h.
     SL wins when SL and TP are hit in the same minute; gaps through SL exit at the minute open.
     Columns per direction (L/S): R (base costs), R2 (fee and slippage doubled), exit (time), tx (closed by the 24h cap)."""
     mt = m1.index.values
     o, hi, lo, c = (m1[k].to_numpy() for k in ("open", "high", "low", "close"))
     r0 = (sl_atr * atr(h1)).to_numpy()
-    entry_t = (h1.index + H + M).values
+    entry_t = (h1.index + bar + M).values
     pos = np.searchsorted(mt, entry_t)
-    n = HOLD_H * 60
+    n = hold_min
     ft = funding.index.values
-    fcs = np.r_[0.0, np.cumsum(funding.to_numpy())]
+    cash = isinstance(funding, pd.DataFrame)
+    fcs = np.r_[0.0, np.cumsum((funding.rate * funding.mark).to_numpy() if cash else funding.to_numpy())]
+    only = np.ones(len(h1), bool) if only is None else np.asarray(only)
     res = {k: np.full(len(h1), np.nan) for k in ("R_L", "R2_L", "R_S", "R2_S", "tx_L", "tx_S")}
     ex = {k: np.full(len(h1), np.datetime64("NaT"), dtype="datetime64[ns]") for k in ("exit_L", "exit_S")}
     for i, s in enumerate(pos):
-        e = s + n
-        if e > len(mt) or mt[s] != entry_t[i] or mt[e - 1] - mt[s] != np.timedelta64(n - 1, "m") or not r0[i] > 0:
+        e = min(s + n, len(mt)) if truncate else s + n
+        if (not only[i] or s >= len(mt) or e > len(mt) or mt[s] != entry_t[i]
+                or mt[e - 1] - mt[s] != np.timedelta64(e - 1 - s, "m") or not r0[i] > 0):
             continue  # missing minutes or no data: not scorable
+        n_i = e - s
         for d, tag in ((1, "L"), (-1, "S")):
             entry = o[s] * (1 + d * slip)
             sl, tp = entry - d * r0[i], entry + d * TP_R * r0[i]
             H_, L_ = hi[s:e], lo[s:e]
             hit_sl = L_ <= sl if d == 1 else H_ >= sl
             hit_tp = H_ >= tp if d == 1 else L_ <= tp
-            k_sl = hit_sl.argmax() if hit_sl.any() else n
-            k_tp = hit_tp.argmax() if hit_tp.any() else n
-            if k_sl < n and k_sl <= k_tp:
+            k_sl = hit_sl.argmax() if hit_sl.any() else n_i
+            k_tp = hit_tp.argmax() if hit_tp.any() else n_i
+            if k_sl < n_i and k_sl <= k_tp:
                 k = k_sl
                 px = min(sl, o[s + k]) if d == 1 else max(sl, o[s + k])
-            elif k_tp < n:
+            elif k_tp < n_i:
                 k, px = k_tp, tp
             else:
-                k, px = n - 1, c[e - 1]
+                k, px = n_i - 1, c[e - 1]
             exit_fill = px * (1 - d * slip)
             t_in, t_out = mt[s], mt[s + k] + np.timedelta64(1, "m")
             fund = fcs[np.searchsorted(ft, t_out, "right")] - fcs[np.searchsorted(ft, t_in, "right")]
-            pnl = d * (exit_fill - entry) - fee * (entry + exit_fill) - d * fund * entry  # funding > 0: long pays
+            pnl = d * (exit_fill - entry) - fee * (entry + exit_fill) - d * fund * (1 if cash else entry)  # funding > 0: long pays
             res[f"R_{tag}"][i] = pnl / r0[i]
-            res[f"tx_{tag}"][i] = k_sl >= n and k_tp >= n
+            res[f"tx_{tag}"][i] = k_sl >= n_i and k_tp >= n_i
             res[f"R2_{tag}"][i] = (pnl - fee * (entry + exit_fill) - slip * (o[s] + px)) / r0[i]
             ex[f"exit_{tag}"][i] = t_out
     out = pd.DataFrame(res, index=h1.index)
@@ -161,13 +168,13 @@ def outcomes(h1, m1, funding, fee=FEE, slip=SLIP, sl_atr=SL_ATR):
     return out
 
 
-def run(d, out, start, end):
-    """Trades for signals d in [start, end - 25h]: one position at a time, daily -4R stop (UTC)."""
+def run(d, out, start, end, bar=H, reserve=(HOLD_H + 1) * H):
+    """Trades for signals d in [start, end - reserve]: one position at a time, daily -4R stop (UTC)."""
     trades, free = [], None
-    for t, side in d[(d != 0)].loc[start:end - (HOLD_H + 1) * H].items():
+    for t, side in d[(d != 0)].loc[start:end - reserve].items():
         tag = "L" if side == 1 else "S"
         R = out.at[t, f"R_{tag}"]
-        T = t + H
+        T = t + bar
         if np.isnan(R) or (free is not None and T < free):
             continue
         today = [x["R"] for x in trades if x["exit"].normalize() == T.normalize()]
@@ -190,3 +197,98 @@ def metrics(tr):
             "pf": r[r > 0].sum() / -r[r <= 0].sum() if (r <= 0).any() else np.inf,
             "max_dd": (eq.cummax().clip(lower=0) - eq).max(), "total": r.sum(), "max_lose_streak": int(streak),
             "time_exit": tr.tx.mean(), "time_exit_exp": tr.R[tr.tx].mean() if tr.tx.any() else np.nan}
+
+
+# ---- H4/D1 branch (PLAN.md section 10) ----
+H4 = 4 * H
+
+
+def ema_sma(s, n):
+    """EMA seeded with the SMA of the first n values (NaN before)."""
+    x = s.astype(float).copy()
+    x.iloc[:n - 1] = np.nan
+    x.iloc[n - 1] = s.iloc[:n].mean()
+    return x.ewm(span=n, adjust=False, ignore_na=True).mean()
+
+
+def resample_full(h1, rule, n_bars):
+    g = h1.resample(rule, origin="epoch" if rule.endswith("h") else "start_day")  # UTC 4h bins / UTC days
+    df = g.agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+    return df[g.size() == n_bars]
+
+
+def signals_h4d1(h1):
+    """Returns (h4 bars, direction per H4 bar). LONG: last D1 closed by the H4 close has close > EMA200(D1)
+    and H4 close crosses above EMA34(H4). SHORT mirrored."""
+    h4, d1 = resample_full(h1, "4h", 4), resample_full(h1, "1D", 24)
+    trend_d1 = np.sign(d1.close - ema_sma(d1.close, 200))  # NaN during warm-up
+    t = pd.Series(trend_d1.values, index=d1.index + 24 * H)  # D1 close time
+    trend = pd.Series(t.reindex(h4.index + H4, method="ffill").values, index=h4.index).fillna(0)
+    e = ema_sma(h4.close, 34)
+    above = h4.close > e
+    prev_above = h4.close.shift() > e.shift()
+    up = above & ~prev_above & e.shift().notna()
+    dn = ~above & prev_above & e.notna()
+    contiguous = h4.index.to_series().diff() == H4
+    d = ((up & (trend == 1)).astype(int) - (dn & (trend == -1)).astype(int)).where(contiguous, 0)
+    return h4, d
+
+
+# ---- H2 shock reversal (PLAN.md section 11) ----
+H2 = 2 * H
+SHOCK_LOOKBACK, SHOCK_RANK = 1080, 1059  # |r| must exceed the 1,059th smallest of the previous 1,080 (~top 2% of 90 days)
+SHOCK_HOLD_MIN = 120
+
+
+def signals_shock(h1):
+    """Returns (h2 bars, direction per H2 bar decided at its close, r). Fade the shock: r < 0 -> LONG, r > 0 -> SHORT."""
+    h2 = resample_full(h1, "2h", 2)
+    contiguous = h2.index.to_series().diff() == H2
+    r = (h2.close / h2.close.shift() - 1).where(contiguous)
+    a = r.abs()
+    thr = a.shift().rolling(SHOCK_LOOKBACK, min_periods=SHOCK_LOOKBACK).apply(
+        lambda x: np.sort(x)[SHOCK_RANK - 1], raw=True)
+    d = (-np.sign(r)).where(a > thr, 0).fillna(0).astype(int)
+    return h2, d, r
+
+
+def outcomes_shock(h2, d, r, m1, funding, fee=FEE, slip=SLIP):
+    """Net R per signal bar (only its direction). E = open of the M1 bar starting 60s after the H2 close; 1R = E|r|; SL = E -/+ 1R;
+    no TP; time exit at the open of the M1 bar 120 minutes after entry, SL active through the minute before.
+    funding: DataFrame rate, mark (mark already filled). R2 doubles fee and slippage. Columns match run(): R_L/S, R2_L/S, exit_L/S, tx_L/S."""
+    mt = m1.index.values
+    o, hi, lo = (m1[k].to_numpy() for k in ("open", "high", "low"))
+    ft = funding.index.values
+    fcs = np.r_[0.0, np.cumsum((funding.rate * funding.mark).to_numpy())]
+    entry_t = (h2.index + H2 + M).values
+    pos = np.searchsorted(mt, entry_t)
+    n = SHOCK_HOLD_MIN
+    cols = {k: np.full(len(h2), np.nan) for k in ("R_L", "R2_L", "R_S", "R2_S", "tx_L", "tx_S", "cost_R")}
+    ex = {k: np.full(len(h2), np.datetime64("NaT"), dtype="datetime64[ns]") for k in ("exit_L", "exit_S")}
+    for i in np.flatnonzero(d.to_numpy() != 0):
+        s, side = pos[i], int(d.iloc[i])
+        if s + n >= len(mt) or mt[s] != entry_t[i] or mt[s + n] - mt[s] != np.timedelta64(n, "m"):
+            continue  # missing minutes or exit beyond data: not scorable
+        E = o[s]
+        R = E * abs(r.iloc[i])
+        sl = E - side * R
+        hit = lo[s:s + n] <= sl if side == 1 else hi[s:s + n] >= sl
+        if hit.any():
+            k = int(hit.argmax())
+            px = min(sl, o[s + k]) if side == 1 else max(sl, o[s + k])  # gap through SL fills at the open
+            t_out = mt[s + k] + np.timedelta64(1, "m")
+        else:
+            px, t_out = o[s + n], mt[s + n]
+        fund = fcs[np.searchsorted(ft, t_out, "right")] - fcs[np.searchsorted(ft, mt[s], "right")]
+        tag = "L" if side == 1 else "S"
+        for mult, key in ((1, "R"), (2, "R2")):
+            e_fill, x_fill = E * (1 + side * slip * mult), px * (1 - side * slip * mult)
+            pnl = side * (x_fill - e_fill) - fee * mult * (e_fill + x_fill) - side * fund  # funding > 0: long pays
+            cols[f"{key}_{tag}"][i] = pnl / R
+        cols[f"tx_{tag}"][i] = not hit.any()
+        cols["cost_R"][i] = 2 * (fee + slip) * E / R
+        ex[f"exit_{tag}"][i] = t_out
+    out = pd.DataFrame(cols, index=h2.index)
+    for k, v in ex.items():
+        out[k] = pd.DatetimeIndex(v).tz_localize("UTC")
+    return out

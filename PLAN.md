@@ -302,7 +302,278 @@ Cả hai nhãn đều có thể sang chạy giấy nếu người dùng duyệt.
 4. Báo cáo kết quả.
 5. Chỉ chạy holdout khi có lần duyệt mới.
 
-## 11. Điều chưa xác minh
+**Kết quả dev** (28/11/2026, người dùng đã duyệt, chạy đúng một lần; chi tiết ở `reports/h4d1_dev.md`):
+- **Dữ liệu:**
+  - H1: 54.535/54.535 nến.
+  - M1: thiếu đúng 1 phút vào ngày 08/09/2019, là ngày đầu tiên sàn mở hợp đồng này, trước giai đoạn phát triển.
+  - Funding: 6.812 bản ghi, trong đó 4.536 bản ghi không có `markPrice` nên dùng giá đóng M1 thay thế.
+- **Tín hiệu:** 508 tín hiệu trong giai đoạn phát triển.
+
+| | Lệnh | Win | Kỳ vọng | Nhân đôi chi phí | PF | DD | Cửa sổ lãi | Lệnh/năm (trung vị) |
+|---|---|---|---|---|---|---|---|---|
+| J | 245 | 38,8% | +0,000R | −0,047R | 1,00 | 19,0R | 4/5 | 43 |
+| K | 209 | 42,1% | −0,050R | −0,081R | 0,90 | 24,1R | 2/5 | 38 |
+| L | 213 | 38,0% | +0,036R | −0,011R | 1,06 | 16,5R | 4/5 | 40 |
+
+- **Cả ba trượt:**
+  - Trượt điều kiện khả thi: dưới 50 lệnh/năm.
+  - Kỳ vọng dưới 0,10R.
+  - Profit factor dưới 1,2.
+  - Kỳ vọng âm khi nhân đôi chi phí.
+  - Riêng K còn trượt thêm điều kiện số cửa sổ có lãi.
+- **Không có ứng viên.** Dừng nhánh H4/D1, holdout vẫn đóng.
+- **Chẩn đoán, không dùng để quyết định:**
+  - Cửa sổ 2022–2023 lỗ ở cả ba biến thể (−10 đến −14R).
+  - Lệnh đóng do hết thời gian giữ vẫn có kỳ vọng dương (+0,29 đến +0,50R).
+  - Lệnh LONG tốt hơn lệnh SHORT.
+
+## 11. Hướng mới: đảo chiều sau cú sốc giá H2 (đăng ký trước, chờ người dùng duyệt)
+Thảo luận giữa Codex (đủ 3/3 lượt) và Claude (đủ 3/3 lượt). Gemini bị bỏ qua vì lỗi mạng ("fetch failed"). Vì Codex không thể tự kiểm tra trích dẫn của chính mình, Claude đảm nhận phần kiểm tra nguồn. Toàn văn ở `discussion_log_5_shock.md`.
+
+**Vì sao chọn hướng này.** Các hướng được xếp hạng theo năm tiêu chí: có bằng chứng nghiên cứu, định nghĩa được thành quy tắc cơ học, có dữ liệu lịch sử, đủ số lệnh, và khác với các quy tắc EMA đã trượt. Kết quả:
+
+| Hướng | Đánh giá |
+|---|---|
+| Đảo chiều sau cú sốc giá H2 | **Được chọn** |
+| Liquidity sweep | Xếp thứ 2 |
+| RSI | Xếp thứ 3 |
+| Funding/OI | Xếp thứ 4 |
+| Order block | Tạm bỏ: chưa có định nghĩa cơ học được thống nhất, nên chọn định nghĩa nào cũng đã là một tham số tự do |
+| Liquidation cascade | Tạm bỏ: chưa xác minh được dữ liệu lịch sử. Bài báo bên dưới dùng chính cơ chế này để giải thích hiện tượng đảo chiều |
+
+**Nguồn chính.** De Nicola, "On the Intraday Behavior of Bitcoin", tạp chí Ledger, tập 6, 2021. Claude đã đọc phần tóm tắt trên trang của tạp chí.
+- **Đã xác nhận:** lợi suất BTC có tự tương quan âm ở khung 1, 2 và 4 giờ (giá có xu hướng đảo chiều), và cú biến động càng lớn thì đảo chiều càng mạnh.
+- **Chưa xác minh:** khung giờ nào mạnh nhất, dữ liệu mẫu lấy từ sàn nào, và chiến lược có còn lời sau phí hay không. Lý do là không đọc được nội dung bản PDF.
+
+**Quy tắc (một biến thể duy nhất):**
+1. **Tạo nến H2:** gộp 2 nến H1 liên tiếp, mỗi nến H2 bắt đầu tính từ 00:00 UTC.
+2. **Đo lợi suất của nến vừa đóng:** r = C_t/C_{t−1} − 1, trong đó C_t là giá đóng của nến H2 vừa đóng và C_{t−1} là giá đóng của nến H2 liền trước.
+3. **Xác định cú sốc:** nến được tính là cú sốc khi |r| lớn hơn giá trị thứ 1.059 trong 1.080 giá trị |r| liền trước, xếp từ nhỏ đến lớn. Nói cách khác, |r| phải thuộc nhóm khoảng 2% lớn nhất trong 90 ngày qua.
+4. **Hướng lệnh:** đánh ngược cú sốc. Giá giảm mạnh (r < 0) thì LONG, giá tăng mạnh (r > 0) thì SHORT.
+5. **Vào lệnh:** tại giá mở của nến M1 bắt đầu 60 giây sau khi nến H2 đóng. Gọi giá này là E.
+6. **Thoát lệnh:**
+   - SL đặt cách E đúng 1R = E × |r|, tức bằng độ lớn của cú sốc.
+   - Không đặt TP.
+   - Nếu chưa chạm SL thì thoát tại giá mở của nến M1 thứ 120 phút sau khi vào. SL có hiệu lực đến hết phút liền trước đó.
+   - Nếu giá nhảy qua SL thì khớp tại giá mở bất lợi.
+7. **Quản lý vị thế:**
+   - Mỗi lúc chỉ có một vị thế. Tín hiệu xuất hiện khi đang giữ lệnh sẽ bị bỏ qua.
+   - Giới hạn lỗ trong ngày giữ như cũ (−4R).
+8. **Chi phí:**
+   - Phí 0,05% và trượt giá 0,02% mỗi chiều. Kịch bản stress nhân đôi hai khoản này.
+   - Funding tính theo thời điểm thu. Nếu bản ghi thiếu `markPrice` thì dùng giá mở của nến M1 chứa thời điểm funding.
+
+**Ngưỡng ở tập phát triển** (dùng lại 5 cửa sổ của nhánh H4/D1, giai đoạn 28/05/2020 → 28/11/2025). Cần đạt tất cả:
+- ≥ 250 lệnh.
+- Kỳ vọng ròng ≥ +0,10R/lệnh.
+- Lãi ở ≥ 4/5 cửa sổ.
+- Kỳ vọng vẫn dương khi nhân đôi chi phí.
+
+**Báo cáo chẩn đoán (không dùng để quyết định):**
+- Kỳ vọng tách theo thời điểm thoát lệnh: trước và sau ngày 12/07/2021 (ngày công bố bài báo). Lý do: hiện tượng bất thường trên thị trường thường yếu đi sau khi được công bố (McLean & Pontiff, Journal of Finance, 2016; nghiên cứu này làm trên cổ phiếu).
+- Chi phí giao dịch quy ra R.
+
+**Ngưỡng ở holdout [28/11/2025, 28/11/2026)**, chỉ chạy một lần và sau một lần duyệt riêng. Cần đạt tất cả:
+- ≥ 50 lệnh.
+- Kỳ vọng ≥ +0,10R/lệnh.
+- Kỳ vọng vẫn dương khi nhân đôi chi phí.
+- **Cận dưới một phía 95% của kỳ vọng > 0** (stationary bootstrap theo ngày, khối trung bình 7 ngày). Lần này đây là **điều kiện bắt buộc**, không chỉ là nhãn như nhánh H4/D1.
+
+**Sổ khám phá.** Đây là lần thử thứ 13 trên cùng dữ liệu phát triển: trước đó đã có 11 biến thể EMA và 1 lượt chọn walk-forward. Vì vậy ngưỡng lần này chặt hơn nhánh H4/D1 (4/5 cửa sổ thay vì 3/5, cận dưới là điều kiện bắt buộc). Khả năng phát hiện được một lợi thế nhỏ là thấp, nên **kết quả khả năng cao nhất là trượt**, kể cả khi lợi thế thật sự tồn tại.
+
+**Quy tắc dừng:**
+- Trượt ở tập phát triển: holdout vẫn đóng.
+- Trượt holdout: dừng hướng này.
+- Qua cả hai: chạy giấy (chỉ gửi tín hiệu, không đặt lệnh thật).
+- Mọi lần chạy đều cần người dùng duyệt.
+
+**Kết quả dev** (28/11/2026, đã được người dùng duyệt, chạy đúng một lần; chi tiết ở `reports/shock_dev.md`):
+
+| Chỉ số | Giá trị |
+|---|---|
+| Số tín hiệu | 527 |
+| Số lệnh | 505 |
+| Tỷ lệ thắng | 45,5% |
+| Kỳ vọng ròng | −0,090R |
+| Kỳ vọng khi nhân đôi chi phí | −0,138R |
+| Profit factor | 0,58 |
+| Drawdown tối đa | 47,9R |
+| Cửa sổ có lãi | **0/5** |
+
+- **Trượt 3 điều kiện:** kỳ vọng dưới 0,10R, số cửa sổ có lãi dưới 4/5, và kỳ vọng âm khi nhân đôi chi phí.
+- **Không có ứng viên.** Dừng hướng này, holdout vẫn đóng.
+- **Chẩn đoán:**
+  - Lệnh đóng do hết 2 giờ gần như hòa vốn (+0,006R). Lệnh chạm SL mất trung bình −1,05R.
+  - Chi phí chỉ chiếm 0,047R (trung vị), nên phí không phải nguyên nhân thua lỗ.
+  - Kết quả trước ngày công bố bài báo: −0,050R. Sau ngày công bố: −0,103R.
+  - Trên BTCUSDT perpetual giai đoạn 2020–2025, sau một cú sốc H2 giá không đảo chiều đủ mạnh để bù cho những lần đi tiếp.
+
+## 12. Hướng mới: funding carry spot–perp (đăng ký trước, chờ người dùng duyệt)
+Thảo luận giữa Codex (đủ 3/3 lượt) và Claude (đủ 3/3 lượt). Gemini bị bỏ qua vì lỗi 429 và 503. Claude đảm nhận phần kiểm tra nguồn. Toàn văn ở `discussion_log_6_carry.md`.
+
+**Đây là thay đổi về loại sản phẩm.** Bot không còn đưa tín hiệu LONG/SHORT đoán hướng giá. Thay vào đó, bot báo khi nào nên **mua BTC spot và short BTC perp cùng một lượng BTC**, giữ trong một tháng để thu phí funding.
+- **Không phụ thuộc hướng giá:** lời lỗ từ việc BTC tăng hay giảm gần như triệt tiêu giữa hai chân. Phần lời chính là phí funding mà phe long trả cho phe short.
+- **Lợi nhuận tỷ lệ với vốn bỏ ra.**
+- **Rủi ro vẫn còn:**
+  - Chênh lệch giá giữa spot và perp (basis).
+  - Rủi ro sàn.
+  - Rủi ro USDT mất giá so với USD.
+  - Bị thanh lý chân perp nếu giá BTC tăng mạnh.
+- **Cần người dùng duyệt việc thêm chân spot.** Nếu chỉ được giao dịch perp thì dừng nghiên cứu ở đây.
+
+**Lý do chọn hướng này.**
+- Đây là cơ chế khác hẳn các hướng trend và fade đã trượt.
+- RSI, liquidity sweep và order block đều dựa vào mẫu hình giá, giống bản chất các lần thử trước.
+- Nguồn tham khảo: He, Manela, Ross, von Wachter, "Fundamentals of Perpetual Futures" (2022). Claude đã đọc phần tóm tắt trên arXiv. Bài viết cho thấy:
+  - Giá perp lệch khỏi mức giá không chênh lệch nhiều hơn hẳn so với thị trường ngoại hối.
+  - Một chiến lược đơn giản khai thác độ lệch này cho Sharpe cao, kể cả với mức phí cao nhất của Binance.
+  - **Độ lệch này giảm dần theo thời gian.**
+- **Chưa xác minh:** các con số cụ thể trong bài, và liệu chiến lược trong bài có đúng là carry spot–perp như ở đây hay không.
+
+**Quy tắc (một biến thể):**
+1. **Thời điểm xét:** 00:05 UTC ngày 28 mỗi tháng.
+2. **Điều kiện vào lệnh:** cộng các kỳ funding đã quyết toán trong 28 ngày, kết thúc 1 giờ trước thời điểm xét. Nếu tổng **≥ 0,50%** thì mở vị thế. Nếu không thì giữ USDT (lãi 0%).
+3. **Khối lượng:**
+   - Mỗi chân có cùng lượng BTC, bằng 45% NAV chia cho giá đóng cao hơn của hai chân ở nến M1 mở lúc 00:04.
+   - Phần vốn còn lại làm ký quỹ cho chân perp.
+4. **Vào lệnh:** tại giá mở M1 lúc 00:06.
+5. **Thoát lệnh:**
+   - Đóng cả hai chân tại giá mở M1 lúc 23:59 UTC ngày 27 tháng sau.
+   - Thoát sớm ở giá mở M1 kế tiếp nếu giá mark cao nhất làm vốn trong ví perp giảm xuống ≤ 25% giá trị danh nghĩa.
+   - Cách dò: lọc trước bằng nến mark H1, sau đó dò chi tiết bằng mark M1 ở các giờ quan trọng.
+   - Nếu có kỳ funding quyết toán trong phút đang kiểm tra thì dùng số dư thấp hơn (trước hoặc sau quyết toán).
+6. **Chi phí:** mỗi chiều 0,07% cho perp, 0,12% cho spot (phí spot 0,10% là giả định). Funding tính theo dấu và giá mark của từng kỳ.
+7. **Dữ liệu:** chỉ tải đúng những nến M1 mà quy tắc cần, kèm nến mark H1, giá đóng ngày để tính NAV, và tỷ giá USDT/USD lịch sử.
+
+**Benchmark:** tiền mặt hưởng lãi theo DGS1MO (lãi suất trái phiếu kho bạc Mỹ kỳ hạn 1 tháng, lấy từ FRED). Lãi cộng dồn theo ngày trên toàn bộ NAV quy ra USD. Báo cáo thêm, chỉ để tham khảo:
+- Lời lỗ tách theo funding, basis và chi phí.
+- Tỷ lệ tháng có vị thế.
+- Beta với BTC.
+- Kết quả mua và giữ BTC.
+
+**Ngưỡng ở tập phát triển (lần thử #14), dùng để sàng lọc.** Cần đạt tất cả:
+- CAGR ròng vượt benchmark **≥ 2 điểm %/năm**.
+- Vượt benchmark ở ≥ 3/5 cửa sổ.
+- Không cửa sổ nào hụt benchmark quá 1 điểm %/năm.
+- ≥ 24 cặp lệnh.
+- Drawdown NAV theo ngày ≤ 5%.
+- Không bị thanh lý lần nào.
+
+**Ngưỡng ở holdout,** chạy đúng một lần và cần một lần duyệt riêng:
+- Đạt cùng các ngưỡng lợi nhuận, drawdown và không thanh lý như trên, tính cho toàn kỳ.
+- ≥ 6 cặp lệnh.
+
+**Sửa đổi đăng ký (28/11/2026, người dùng duyệt, trước khi chạy và chưa xem bất kỳ kết quả nào):**
+- Không có nguồn miễn phí nào cung cấp tỷ giá USDT/USD cho giai đoạn 28/05/2020 → 04/05/2021:
+  - Coinbase chỉ có dữ liệu từ 04/05/2021.
+  - Kraken chỉ có khoảng 720 ngày gần nhất.
+  - Bitstamp không có dữ liệu năm 2020.
+- Vì vậy giai đoạn này **coi 1 USDT = 1 USD và gắn cờ trong báo cáo**. Từ 04/05/2021 trở đi dùng giá đóng ngày USDT-USD của Coinbase.
+- Nguồn dữ liệu còn lại đã kiểm tra đủ: spot từ 2019, mark H1 từ 23/12/2019, DGS1MO.
+
+**Quy tắc dừng:**
+- Thiếu dữ liệu cần thiết (độ phủ mark, tỷ giá USDT/USD; **chưa xác minh**): dừng trước khi chạy.
+- Trượt ngưỡng: dừng và lưu kết quả nghiên cứu.
+- Qua cả hai: chạy giấy với tín hiệu mô phỏng.
+
+**Kết quả dev** (28/11/2026, đã được duyệt, chạy đúng một lần; chi tiết ở `reports/carry_dev.md`):
+- **Mức độ tham gia:** có vị thế ở 39/66 tháng (59%). Một lần thoát sớm vì ví perp giảm xuống ≤ 25% (19/02/2021, khi BTC tăng mạnh). Không có lần thanh lý nào.
+- **Lợi nhuận:** CAGR 4,11% so với tiền mặt (DGS1MO) 2,97%. **Chỉ vượt +1,14 điểm %/năm**, dưới mức yêu cầu 2 điểm %.
+- **Vượt tiền mặt ở 1/5 cửa sổ**, với chênh lệch so với tiền mặt (điểm %/năm) từng cửa sổ lần lượt là:
+  - +12,0 (05/2020 → 11/2021)
+  - −1,33
+  - −4,73
+  - −1,49
+  - −3,70
+- **Rủi ro rất thấp:** drawdown NAV theo ngày 0,79%, beta với BTC +0,001. Chiến lược trung lập với giá BTC đúng như thiết kế.
+- **Nguồn lời lỗ** (tính trên NAV ban đầu khoảng 1): funding +0,330, chênh lệch giá spot–perp −0,002, chi phí −0,080.
+- **Trượt 3 ngưỡng:**
+  - Mức vượt benchmark dưới 2 điểm %/năm.
+  - Vượt tiền mặt ở ít hơn 3/5 cửa sổ.
+  - Có cửa sổ hụt tiền mặt quá 1 điểm %/năm.
+- **Không có ứng viên.** Dừng hướng này, holdout vẫn đóng.
+- **Chẩn đoán:** gần như toàn bộ lợi nhuận đến từ giai đoạn funding rất cao 2020–2021. Từ 2022 trở đi, funding thấp hơn trong khi lãi suất tiền mặt tăng lên 4–5%, nên chiến lược thua tiền mặt. Điều này khớp với nhận định của He và cộng sự rằng độ lệch giá perp giảm dần theo thời gian.
+
+## 13. Kết hợp với day-trader-skill (đăng ký trước, chờ người dùng duyệt)
+Thảo luận giữa Codex (đủ 3/3 lượt) và Claude (đủ 3/3 lượt). Gemini bị bỏ qua vì lỗi 429, 503 và lỗi mạng. Toàn văn ở `discussion_log_7_combined.md`.
+
+**Học được từ repo day-trader-skill:**
+- **Giữ lại:** lớp an toàn cho việc đặt lệnh, gồm ba cổng xác nhận cho mỗi lệnh:
+  1. Bộ kiểm tra rủi ro PASS đúng fingerprint của lệnh đó.
+  2. Người dùng gõ chữ `yes` rõ ràng cho riêng lệnh đó.
+  3. Quyền thực thi được cấp đúng một lần.
+
+  Cùng với đó là các thói quen: mặc định chạy giấy (paper), đặt giới hạn cứng, phiếu lệnh viết bằng lời dễ hiểu, cảnh báo và nhật ký.
+- **Bỏ:** Time Machine. Nó bốc từng nến một cách độc lập, làm mất sự phụ thuộc giữa các nến liên tiếp, nên không đo được lợi thế của chiến lược.
+- **Mượn để kiểm tra:** setup nổi bật nhất của repo là ORB (phá vỡ vùng giá mở cửa). Setup này sẽ được kiểm tra theo chuẩn của dự án này.
+
+**Thứ tự (kiểm tra trước, xây dựng sau):**
+1. ORB lần thử #15 trên tập phát triển.
+2. Nếu qua, chạy holdout đúng một lần.
+3. Nếu qua, mới xây luồng tín hiệu tối thiểu: tín hiệu → phiếu → Telegram → nhật ký paper, có các cổng an toàn của repo.
+4. Chạy paper 12 tháng, ngày đánh giá khóa trước khi bắt đầu.
+
+Nếu trượt ở bất kỳ bước nào thì dừng ORB và giao báo cáo nghiên cứu. Nếu người dùng muốn, có thể thêm một công cụ tính khối lượng lệnh và nhật ký (không có tín hiệu). Đặt lệnh thật cần một lần phê duyệt riêng và phải qua đủ ba cổng.
+
+**Quy tắc ORB:**
+- **Phạm vi:** BTCUSDT perp trên Binance, chỉ LONG (mô phỏng), tối đa một cơ hội cho mỗi phiên NYSE đủ giờ.
+- **Vùng giá:** đỉnh và đáy trong khoảng 09:30 đến trước 09:45 giờ New York (tự xử lý chuyển đổi giờ mùa hè).
+- **Kích hoạt:** nến M5 đầu tiên đóng cửa trên đỉnh vùng, trong khoảng 09:50–10:30. Mốc 10:30 là giả thuyết, chưa có bằng chứng đây là mốc tối ưu.
+- **Vào lệnh:** tại giá mở M1 sau một phút chờ. Nếu giá mở đó đã quay về bằng hoặc dưới đỉnh vùng thì bỏ phiên.
+- **Thoát lệnh:**
+  - Stop ở trung điểm của vùng giá.
+  - Target cách giá khớp đúng 1R.
+  - Nếu chưa chạm stop hay target thì thoát tại giá mở lúc 15:55.
+- **Mô phỏng:** dùng nến M1. Nếu stop và target chạm cùng nến thì tính là stop. Có xử lý gap, phí taker hai chiều, trượt giá và funding.
+
+**Lịch giao dịch:**
+- Dùng lịch chính thức của NYSE/ICE. Lấy phiên đủ giờ, loại các ngày đóng cửa sớm.
+- Dữ liệu SPY từ Yahoo chỉ dùng để phát hiện chỗ lệch giữa hai nguồn.
+- Có test cho các ngày đặc biệt:
+  - 29/11/2024: đóng cửa sớm lúc 13:00.
+  - 09/01/2025: nghỉ quốc tang.
+  - 20/06/2022: nghỉ Juneteenth.
+  - Các ngày chuyển đổi giờ mùa hè (DST).
+
+**Ngưỡng ở tập phát triển** (5 cửa sổ cũ). Cần đạt tất cả:
+- ≥ 200 lệnh.
+- Kỳ vọng ròng ≥ +0,05R/lệnh.
+- Dương ở ≥ 4/5 cửa sổ.
+- Vẫn dương khi nhân đôi trượt giá.
+
+Báo cáo thêm: chi phí quy ra R (lợi nhuận gộp, lợi nhuận ròng, chi phí ở trung vị p50 và p90). Vùng giá 15 phút cho stop rất gần, nên chi phí có thể chiếm 0,3–0,5R mỗi lệnh (chưa xác minh).
+
+**Ngưỡng ở holdout và ở kỳ paper.** Mỗi kỳ cần đạt tất cả:
+- ≥ 99% số phiên có đủ dữ liệu.
+- ≥ 100 lệnh.
+- Drawdown ≤ 15R.
+- Cận dưới một phía 95% của R ròng/lệnh > 0 (bootstrap theo khối 5 phiên).
+- Vẫn dương khi nhân đôi trượt giá.
+
+Nếu không đủ mẫu thì ghi là "chưa đủ bằng chứng".
+
+**Về mục tiêu 10 USD/ngày:**
+- Tương đương 3.650 USD/năm.
+- Lấy mức carry vượt tiền mặt +1,14 điểm %/năm làm minh họa: cần khoảng 320.000 USD vốn.
+- Bằng chứng hiện có không đủ để dự báo thu nhập. Mục tiêu này vẫn chỉ là mục tiêu nghiên cứu.
+
+**Kết quả dev** (28/11/2026, đã được duyệt, chạy đúng một lần; chi tiết ở `reports/orb_dev.md`):
+- **Lịch giao dịch:** 1.374 phiên đủ giờ, độ phủ dữ liệu 100%. Lịch không lệch ngày nào so với dữ liệu ngày của SPY. Ngày đóng cửa sớm của 2020–2021 chưa có nguồn chính thức (đã gắn cờ).
+- **Phân loại phiên:** 528 phiên có lệnh, 740 phiên không kích hoạt, 106 phiên giá quay về vùng trước lúc vào lệnh.
+- **Kết quả 528 lệnh:**
+  - Win 47,3%.
+  - **Kỳ vọng −0,335R/lệnh.**
+  - Khi nhân đôi trượt giá: −0,430R.
+  - Profit factor 0,50.
+  - Drawdown 180,6R.
+  - Âm ở cả **0/5** cửa sổ.
+- **Nguyên nhân:**
+  - Lợi nhuận gộp gần như đúng bằng 0 (**−0,001R**): khi chưa tính phí, ORB trên BTC đúng là tung đồng xu.
+  - Chi phí chiếm 0,28R ở trung vị và 0,59R ở p90, vì vùng giá 15 phút chỉ rộng khoảng 0,6% (trung vị). Dự đoán chi phí 0,3–0,5R mỗi lệnh ở phần đăng ký là đúng.
+  - Lệnh chạm stop lỗ −1,29R, nặng hơn −1R vì phải cộng phí.
+- **Không có ứng viên.** Dừng ORB, holdout vẫn đóng, không xây luồng tín hiệu.
+
+## 14. Điều chưa xác minh
 - Tần suất tín hiệu thực tế.
 - Độ phủ dữ liệu lịch sử BTCUSDT perpetual trên Binance.
 - Mức phí, độ trễ và trượt giá thực tế.
