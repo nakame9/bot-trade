@@ -188,7 +188,30 @@ def test_voltarget():
     assert abs(nav.iloc[-1] - expect) < 1e-12
 
 
+def test_donchian():
+    """Breakout entry at the next 00:01 open, initial stop max(E - 2 ATR20, 10-day low), exit at min(open, stop) when the low hits it."""
+    from donchian import SLIP, simulate
+    mi = pd.date_range("2024-01-01", periods=41 * 1440, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0}, index=mi)
+    day = lambda k, minute=0: mi[k * 1440 + minute]
+    for k in range(30):
+        m1.loc[day(k, 10), "high"], m1.loc[day(k, 20), "low"] = 101.0, 99.0
+    m1.loc[day(30, 1439), ["high", "close"]] = [110.0, 110.0]                   # day 30 closes above the 20-day high
+    after = mi >= day(31)
+    m1.loc[after, ["open", "high", "low", "close"]] = 110.0
+    for k in range(31, 41):
+        m1.loc[day(k, 10), "high"], m1.loc[day(k, 20), "low"] = 111.0, 109.0
+    m1.loc[day(40, 600), "low"] = 50.0                                          # crash through the stop
+    tr, nav = simulate(m1, day(0), day(40) + pd.Timedelta(days=1))
+    t = tr.iloc[0]
+    assert t.entry == day(31, 1) and abs(t.E - 110 * (1 + SLIP)) < 1e-9
+    atr = (19 * 2 + 10) / 20  # day 30: high 110, low 100 -> true range 10
+    assert abs(t.S0 - max(t.E - 2 * atr, 99.0)) < 1e-9
+    assert t.exit == day(40, 601) and abs(t.exit_px - t.S0 * (1 - SLIP)) < 1e-9
+
+
 if __name__ == "__main__":
+    test_donchian()
     test_voltarget()
     test_orb_calendar_and_dst()
     test_orb_trade()

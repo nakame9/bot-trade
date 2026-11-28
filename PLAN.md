@@ -623,7 +623,74 @@ Kỳ đánh giá: 01/06/2020 → 27/11/2025, gồm 287 lần cân bằng vào th
   - Phần lớn mức giảm drawdown so với giữ 100% BTC (từ 76,6% xuống 57,3%) đến từ việc **nắm ít BTC hơn**, không đến từ việc canh thời điểm theo biến động.
   - Biến động thực tế bám sát mục tiêu 30%: trung vị 31,1%, sai số tuyệt đối trung bình 7,2%. Chỉ số này chỉ để báo cáo, không dùng để chấm.
 
-## 15. Điều chưa xác minh
+## 15. Lần thử #17: W02 Donchian 20/10 trong cẩm nang (đăng ký trước, chờ người dùng duyệt)
+Thảo luận giữa Codex (đủ 3/3 lượt) và Claude (đủ 3/3 lượt). Gemini bị bỏ qua vì lỗi 503 và lỗi mạng. Toàn văn ở `discussion_log_9_donchian.md`.
+
+**Lý do chọn:** trong các chiến lược của `cam_nang_chien_luoc_trading.md`, W02 là cách kiểm tra rõ ràng nhất cho một chẩn đoán từ các lần thử trước. Ở nhánh H4/D1, chỉ những lệnh đóng do hết thời gian giữ mới có lãi. Điều đó gợi ý rằng TP cố định và giới hạn thời gian giữ đã cắt mất những lệnh thắng lớn.
+- **Đặc điểm của W02:** không đặt TP, thoát theo kênh giá. Tín hiệu theo khung D1 nên chi phí rất nhỏ so với biên độ dao động trong ngày.
+- **Nguồn tham khảo (do Codex trích dẫn, chưa kiểm tra lại):**
+  - Bộ quy tắc Turtle 20/10, theo sách của Curtis Faith.
+  - Hudson & Urquhart: các quy tắc breakout xếp hạng tốt trong mẫu nhưng **cho lợi suất âm ngoài mẫu** trên BTC. Vì vậy kỳ vọng nên đặt thấp.
+
+**Quy tắc (một biến thể):**
+- **Thị trường và vốn:** BTCUSDT spot trên Binance, chỉ mua (long). Mỗi lúc một vị thế, mỗi lần mua dùng 100% tiền khả dụng (đã tính phí). USDT nhàn rỗi lãi 0%.
+- **Chi phí:** phí 0,10% và trượt giá 0,02% mỗi chiều.
+- **Vào lệnh:** đang đứng ngoài, nếu giá đóng D1 (UTC) cao hơn đỉnh cao nhất của 20 nến D1 trước đó thì mua tại giá mở nến M1 lúc 00:01 hôm sau. E là giá mua sau trượt giá.
+- **Stop ban đầu:** S₀ = max(E − 2·ATR20; đáy thấp nhất của 10 nến D1 đã đóng). ATR20 là trung bình cộng của 20 true range, tính đến hết nến tín hiệu. Nếu giá mở lúc vào lệnh ≤ S₀ thì bỏ tín hiệu.
+- **Nâng stop:** mỗi 00:00 UTC, nếu đáy thấp nhất của 10 nến D1 vừa đóng cao hơn stop hiện tại thì nâng stop lên mức đó.
+- **Thoát lệnh:** tính từ phút vào lệnh, khi low của M1 chạm stop thì bán tại min(giá mở của phút đó; stop), sau đó trừ trượt giá và phí. Không có TP; giữ đến khi chạm stop.
+
+**Sửa đổi đăng ký** (28/11/2026, người dùng duyệt, trước khi chạy và chưa xem kết quả):
+- **Vấn đề:** M1 spot thiếu 1.655 phút, nằm trong 11 khoảng trống dài 1 đến 4,7 giờ (khoảng cuối là ngày 24/03/2023). Tải lại thì Binance vẫn trả về 0 nến, nhiều khả năng sàn ngừng giao dịch trong lúc đó (nguyên nhân chưa xác minh).
+- **Cách xử lý:** coi các khoảng trống này là thời gian không giao dịch được.
+  - Nến D1 dựng từ các phút có dữ liệu.
+  - Việc kiểm tra stop chỉ xét những phút có dữ liệu.
+  - Các ngày thiếu phút và các lệnh giữ qua những ngày đó được gắn cờ trong báo cáo.
+
+**Dữ liệu:** M1 spot tải qua REST klines của Binance, từ 07/05/2020 (để có dữ liệu khởi tạo chỉ báo) đến 28/11/2025. Kiểm tra nến thiếu, trùng và sai trước khi chấm. Nếu còn lỗi thì dừng.
+
+**Benchmark:** mua và giữ 100% BTC spot, mua tại giá mở M1 lúc 00:01 ngày đầu của mỗi pha. Cùng chi phí, định giá theo NAV cuối mỗi ngày.
+
+**Ngưỡng ở tập phát triển** (chạy liên tục qua 5 cửa sổ, lệnh tính vào cửa sổ của ngày thoát). Cần đạt tất cả:
+- Số lệnh đóng: ≥ 9 trong cửa sổ 18 tháng đầu, ≥ 6 trong mỗi cửa sổ 12 tháng.
+- Lãi ròng ở ≥ 4/5 cửa sổ. Năm 2022 là năm giảm dài, nên riêng ngưỡng này có thể làm hỏng kết quả.
+- CAGR ròng > 0.
+- Calmar (CAGR chia drawdown tối đa) cao hơn benchmark ít nhất 0,25 điểm.
+- Drawdown tối đa ≤ 75% drawdown của benchmark.
+
+Ước lượng tham khảo từ lần chạy trước: benchmark có Calmar khoảng 0,64 và drawdown khoảng 76,6%. Như vậy chiến lược cần Calmar khoảng 0,89 trở lên và drawdown khoảng 57% trở xuống. Sẽ tính lại chính xác khi chạy.
+
+**Báo cáo thêm (không dùng để chấm):** số lệnh, win rate, lãi/lỗ trung bình theo R (R = E − S₀), tỷ lệ thời gian có vị thế, và phần lãi đến từ 3 lệnh lớn nhất.
+
+**Holdout [28/11/2025, 28/11/2026):** chỉ chạy đúng một lần, cần duyệt riêng, và chỉ khi tập phát triển đạt. Cần ≥ 6 lệnh đóng và đạt cùng các ngưỡng CAGR, Calmar, drawdown như trên.
+
+**Quy tắc dừng:**
+- Thiếu mẫu: ghi "chưa đủ dữ liệu".
+- Trượt ngưỡng: dừng.
+- Qua cả hai: chỉ đủ để cân nhắc chạy mô phỏng tín hiệu tiếp.
+
+**Kết quả dev** (28/11/2026, chạy đúng một lần theo đăng ký đã sửa; chi tiết ở `reports/donchian_dev.md`):
+
+| | CAGR ròng | Drawdown tối đa | Calmar |
+|---|---|---|---|
+| Donchian 20/10 | 35,2% | 42,0% | 0,84 |
+| Mua và giữ BTC | 51,7% | 76,6% | 0,67 |
+
+- **Thống kê lệnh:** 37 lệnh, win 45,9%. Lệnh thắng trung bình +3,54R, lệnh thua trung bình −0,89R, **kỳ vọng +1,14R/lệnh**. Thời gian có vị thế 35%.
+- **Kết quả theo từng ngưỡng:**
+  - CAGR > 0: **đạt**.
+  - Drawdown 42,0% ≤ 75% của benchmark (57,5%): **đạt**.
+  - Lãi ở 4/5 cửa sổ: **đạt**.
+  - Calmar chỉ cao hơn benchmark 0,17, trong khi cần ≥ 0,25: **trượt**.
+  - Cửa sổ 11/2021–11/2022 chỉ có 5 lệnh đóng, trong khi cần ≥ 6: **trượt**.
+- **Không có ứng viên.** Holdout vẫn đóng.
+- **Chẩn đoán:**
+  - Đây là lần thử **gần đạt nhất** trong 17 lần.
+  - Lợi nhuận rất tập trung: 3 lệnh lớn nhất đóng góp +3,785 trên tổng +4,257 (khoảng 89%).
+  - 5 lệnh giữ qua những ngày thiếu dữ liệu (đã gắn cờ) đóng góp +2,775.
+  - Kết quả này khớp với chẩn đoán trước đó rằng để lệnh thắng chạy dài là quan trọng. Nhưng vì phụ thuộc vào vài lệnh lớn nên kết quả mong manh.
+
+## 16. Điều chưa xác minh
 - Tần suất tín hiệu thực tế.
 - Độ phủ dữ liệu lịch sử BTCUSDT perpetual trên Binance.
 - Mức phí, độ trễ và trượt giá thực tế.
