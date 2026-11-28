@@ -1,26 +1,18 @@
 # bot-trade
 
 Research on rule-based BTC signals with strict, pre-registered backtests.
-**Status: 21 hypotheses tested, none passed. BTC search stopped (PLAN.md section 17); multi-market phase A failed, phase B (SPY, E1VFVN30, ES, NQ, GC) waits for data (PLAN.md section 19). bot.py is a dry-run demo (prints a Telegram message, sends only with --send).** Details and every result: [PLAN.md](PLAN.md).
+**Status: 24 hypotheses tested, none passed. All their rule code was removed on 2026-11-28 at the user's request; core.py keeps only the indicators and the M1 trade simulator. Results stay in reports/ and PLAN.md. No signal is sent until a new rule passes its tests.** Details and every result: [PLAN.md](PLAN.md).
 
 Not financial advice. This is research code: simulations of past data, no live orders.
 
-## Pipeline
+## Layout
 
 ```
 Binance public REST ──> data.py ──> data/*.csv (gitignored, reproducible)
-                                       │
-                                       ▼
-                core.py: indicators, signals (no look-ahead), M1 trade simulator
-                (SL-first, gaps, fees, slippage, funding), run(), metrics
-                                       │
-            ┌──────────────┬───────────┼────────────┬──────────┬────────────┐
-            ▼              ▼           ▼            ▼          ▼            ▼
-         phase0/1,     h4d1_dev.py  shock_dev.py  carry.py   orb.py   voltarget.py
-         round2_dev.py
-            │
-            ▼
-      reports/*.md  ──> PLAN.md (registration before each run, result after)
+core.py   indicators (ema, atr, resample_full), M1 trade simulator outcomes() (SL-first, gaps, fees, slippage,
+          funding), run(), metrics(); no signal rules
+bot.py    Telegram sender; message = symbol, side, Entry, TP, SL
+reports/  results of every look; PLAN.md: registration before each run, result after
 ```
 
 Each hypothesis: registered in PLAN.md (rules + pass gates) → run once on dev
@@ -43,19 +35,18 @@ holdout [2025-11-28, 2026-11-28) → only then paper trading. The holdout is sti
 | 19 | ETH spot, weekly ETHBTC 28-day momentum (multi-market S1) | CAGR 19.7% vs 69.8% benchmark, delta < 0, 1/4 segments |
 | 20 | PAXG spot, Donchian 55/20 (S2) | 9 round trips < 12: insufficient sample |
 | 21 | ETH perp long/short, 28-day momentum (F1) | delta < 0, short side ~0; 3x and 10x liquidated in dev |
+| 22 | BTC perp, one trade every day, 7-day momentum, SL 1 ATR D1, exit end of day | -0.020R/trade, 1/5 windows, worse than always-LONG; 5/7 gates failed |
+| 23 | BTC perp, side of the 00:00-02:00 UTC H2 bar, SL 1 ATR H2, TP 2R, one trade per day (PLAN.md 21) | -0.147R/trade, 0/5 windows, -41% NAV at 0.2% risk; 5/6 gates failed |
+| 24 | BTC perp, H1 EMA34 cross in the H4-stack + D1-EMA200 trend, 07:00-22:00 VN, fallback at block end, SL 2 ATR H1, TP 2R (PLAN.md 22) | -0.087R/trade, 0/5 windows, -15% NAV; 82% of entries were fallbacks; 6/7 gates failed |
 
 ## Run
 
 Python 3.11, `pip install -r requirements.txt`.
 
 ```bash
-python test_core.py          # all tests, offline, synthetic data
+python test_core.py          # tests, offline, synthetic data
 python data.py               # fetch/refresh H1 klines; see data.py for 1m/funding
 python data.py manifest      # SHA-256 of every data file -> reports/data_manifest.md
-python voltarget.py          # any research script writes its report to reports/
-python multimarket.py        # multi-market phase A (PLAN.md 19): ETH spot, PAXG, ETH perp
-python bot.py donchian       # paper trading (PLAN.md section 16): prints the Telegram message, appends paper/journal.md
 ```
 
-Costs are assumptions (`core.FEE`, `core.SLIP`, `carry.py`, `voltarget.py`): set them to your
-real fee tier before any holdout run.
+Costs are assumptions (`core.FEE`, `core.SLIP`): set them to your real fee tier before any holdout run.

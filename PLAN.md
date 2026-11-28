@@ -1032,3 +1032,339 @@ Không tải dữ liệu nào từ 28/11/2024 trở đi. **Holdout vẫn đóng.
 **Kết luận:**
 - Theo quy tắc dừng đã đăng ký, cả ba luật giai đoạn A **dừng**, holdout không mở.
 - Bốn luật Bonferroni còn lại thuộc giai đoạn B (SPY, E1VFVN30, ES, NQ, GC) vẫn chờ dữ liệu.
+
+## 20. Lần thử #22: BTC hằng ngày theo động lượng 7 ngày, ít nhất 1 lệnh/ngày (thảo luận 13, đăng ký trước, chờ người dùng duyệt)
+Codex 3/3 lượt, **Gemini bị bỏ qua** (hết quota trong ngày), Claude 3/3. Toàn văn ở `discussion_log_13_daily.md`.
+
+**Lý do mở lại:** người dùng muốn ít nhất 1 lệnh mỗi ngày (28/11/2026) và đã chọn mở vòng mới, dù mục 17 đã dừng tìm kiếm trên BTC. Đây là lần thử thứ 22, nên dev chỉ dùng để sàng lọc. **Cả hai bên dự báo khả năng cao là trượt.**
+
+**Luật duy nhất (theo khung 9 bước):**
+- **01 Regime:** không dùng.
+- **02 Bias:** lợi suất giữa giá đóng D1 (UTC) vừa hoàn tất và giá đóng D1 7 ngày trước. ≥ 0 thì LONG, < 0 thì SHORT. Mỗi ngày đều có một chiều, không có ngày đứng ngoài.
+- **03 POI:** không dùng.
+- **04 Setup:** mỗi ngày lúc 00:00 UTC.
+- **05 Entry:** market BTCUSDT perp tại giá mở M1 lúc 00:01 UTC.
+- **06 Risk:** SL cách giá khớp 1 × ATR(14) D1, tính trên các nến D1 đã đóng. 1R = 0,25% vốn đầu kỳ, chỉ dùng để quy ra R.
+- **07 Trade Management:** không TP, không trailing. Mỗi lúc một vị thế.
+- **08 Exit:** chạm SL (SL-first, xử lý gap như `core.outcomes`), hoặc thoát cuối ngày theo giá đóng M1 23:58 UTC.
+- **09:** xem cổng bên dưới.
+
+**Cơ sở:** nghiên cứu ghi nhận động lượng của BTC ở chân trời tuần (Liu & Tsyvinski, do Codex dẫn). Việc nó có dự báo được cho ngày kế tiếp hay không **chưa xác minh**.
+
+**Chi phí:** taker 0,05% + trượt giá 0,02% mỗi chiều (≈ 14 bp khứ hồi); funding theo lịch sử. Stress: nhân đôi phí và trượt giá, giữ funding.
+- Với SL khoảng 3%, chi phí ≈ 0,047R/lệnh. Để đạt +0,10R thì cần lãi khoảng **44 bp từ giá mỗi lệnh**.
+- 365 vòng/năm tốn khoảng 51% notional mỗi năm, trước funding. Đây là ước tính, **chưa xác minh**.
+
+**Dev [28/05/2020, 28/11/2025), 5 cửa sổ cũ.** Trước khi chấm, kiểm tra dữ liệu H1, M1 và funding. Ngày thiếu dữ liệu được ghi rõ; nếu chúng làm trượt cổng tần suất thì kết luận "trượt do dữ liệu", không sửa.
+
+| Cổng (cần đạt tất cả) | Dev | Holdout [28/11/2025, 28/11/2026) |
+|---|---|---|
+| Tần suất (theo ngày UTC của lệnh mở) | Trung bình ≥ 1 lệnh/ngày và 100% số ngày có lệnh | Như dev |
+| Kỳ vọng ròng | ≥ +0,10R/lệnh | ≥ +0,10R và cận dưới một phía 95% > 0 |
+| Nhân đôi chi phí | Kỳ vọng > 0 | Như dev |
+| Ổn định | Lãi ≥ 4/5 cửa sổ | Lãi ≥ 3/4 quý |
+| So với đối chứng (luôn LONG, cùng lịch, SL, chi phí) | Kỳ vọng cao hơn | Cận dưới một phía 95% của chênh lệch > 0 |
+| Drawdown theo chuỗi lệnh đóng | ≤ 40R | ≤ 40R |
+
+- Bootstrap: stationary bootstrap, ghép cặp theo ngày, khối trung bình 14 ngày.
+- Báo cáo thêm (không dùng để chấm): kết quả tách LONG/SHORT, chi phí theo R, drawdown ở mức chi phí gấp đôi.
+
+**Holdout:**
+- Chỉ mở khi dev đạt, và chỉ chạy một lần.
+- M1 và funding của kỳ holdout chỉ được tải sau khi dev đạt.
+- H1 của kỳ này đã có trên đĩa vì bot dùng để gửi tín hiệu luật L/C. Tuy vậy chưa có lời/lỗ nào của luật này được tính trên kỳ đó.
+
+**Dừng:**
+- Trượt bất kỳ cổng nào thì dừng luật, không chỉnh rồi chạy lại.
+- Qua hết thì chuyển sang chạy giấy.
+- Nếu trượt: bot báo một lần "Luật BTC hằng ngày chưa qua cổng [tên cổng]", rồi tiếp tục luồng tín hiệu luật C với nhãn "chưa qua kiểm định" cho tới khi người dùng quyết định.
+
+**Code tối thiểu:**
+- Dựng nến D1 bằng `resample_full`.
+- Thêm tùy chọn `tp_r=None` vào `core.outcomes`; luật cũ giữ mặc định 2R. Gọi với `bar` = 24 giờ, `sl_atr` = 1, `hold_min` = 1438.
+- Dịch biên của `core.run` theo ngày vào lệnh.
+- Một test tổng hợp kiểm tra đúng một lệnh mỗi ngày, kể cả hai ngày biên.
+
+**Hoãn:** biến thể GIỮ vị thế. Biến thể này chỉ đổi chiều khi tín hiệu đổi và dời SL mỗi ngày, nên tốn ít phí hơn; nhưng những ngày báo "giữ" không có lệnh mở mới, nên không đúng nghĩa đen "1 lệnh/ngày". Nếu người dùng muốn thì đăng ký riêng.
+
+**Đã thay đổi trong thảo luận:**
+- Claude đề xuất thêm biến thể GIỮ. Codex giữ một biến thể, vì GIỮ không đếm được là lệnh mở mới; Claude đồng ý.
+- Codex sửa lại phép tính chi phí của Claude.
+- Ngưỡng drawdown đổi từ 25R thành 40R.
+
+**Người dùng duyệt (28/11/2026):** "Duyệt, chạy dev". Chi tiết cài đặt chốt trước khi chạy, chưa xem kết quả:
+- **Tín hiệu:** dùng nến D1 dựng từ H1 perp (`resample_full`, chỉ lấy ngày đủ 24 nến). Giá đóng 7 ngày trước lấy theo đúng ngày lịch; ngày nào thiếu thì không có tín hiệu, và cổng tần suất sẽ bắt được.
+- **Biên dev:** nến tín hiệu từ 27/05/2020 đến 26/11/2025, nên lệnh vào từ 28/05/2020 đến 27/11/2025, và lệnh cuối thoát 23:59 ngày 27/11/2025.
+- **Mô phỏng:** dùng `core.outcomes` với `tp_r=None` (thêm tham số; mặc định vẫn 2R), `bar` = 24 giờ, `sl_atr` = 1, `hold_min` = 1438 (từ 00:01 đến hết phút 23:58).
+- **Chọn lệnh:** `core.run` giữ nguyên, kể cả chặn −4R/ngày. Với 1 lệnh/ngày và SL 1R, chặn này chỉ kích hoạt khi có gap từ 4R trở lên; nếu xảy ra thì cổng tần suất sẽ ghi nhận.
+- **Funding:** dùng markPrice lịch sử; bản ghi thiếu thì lấy giá đóng M1 của phút đã đóng gần nhất, như `h4d1_dev.py`.
+- **Cửa sổ:** 5 cửa sổ cũ, xếp theo thời điểm thoát lệnh.
+- **Đối chứng:** luôn LONG, chạy cùng hàm.
+- **Sửa sau review của Codex (trước khi chạy):**
+  - Chặn −4R/ngày và `free` của `core.run` không thể bỏ ngày nào, vì lệnh trước luôn thoát từ hôm trước.
+  - Thêm bước dừng trước khi chấm nếu M1 có phút trùng hoặc lệch thứ tự, hoặc funding còn giá trị không hữu hạn sau fallback; khi đó ghi "trượt do dữ liệu".
+  - Liệt kê đủ mọi ngày không có lệnh.
+
+**Kết quả dev, lần thử #22** (28/11/2026, chạy đúng một lần; chi tiết ở `reports/daily_dev.md`, danh sách lệnh ở `reports/daily_dev_trades.csv`):
+- **Dữ liệu:** đủ 2.894.400/2.894.400 phút M1 của dev, không thiếu, không trùng, không lỗi. Đủ 2.010/2.010 ngày có lệnh.
+- **Kết quả:**
+
+  | | Luật | Đối chứng luôn LONG |
+  |---|---|---|
+  | Số lệnh | 2.010 | 2.010 |
+  | Win | 43,9% | — |
+  | Kỳ vọng | **−0,020R** | −0,007R |
+  | Kỳ vọng khi nhân đôi chi phí | −0,055R | −0,042R |
+  | PF | 0,92 | — |
+  | Max DD | 58,1R | 41,5R |
+  | Tổng | −39,3R | −13,4R |
+
+- **Theo cửa sổ:** R của 5 cửa sổ lần lượt +3,1 / −7,4 / −6,4 / −10,6 / −17,9, tức chỉ lãi 1/5 cửa sổ.
+- **Đạt 2/7 cổng** (cả hai cổng tần suất). **Trượt 5 cổng:** kỳ vọng, nhân đôi chi phí, cửa sổ, đối chứng, drawdown. **Dừng luật, holdout vẫn đóng.**
+- **Chẩn đoán (không dùng để chấm):**
+  - LONG: +0,005R trên 1.077 lệnh. SHORT: −0,048R trên 933 lệnh. Nhánh short tiếp tục là phần kéo xuống.
+  - Chi phí trung vị chỉ 0,033R, thấp hơn ước tính 0,047R. Vì vậy chi phí không phải nguyên nhân chính: động lượng 7 ngày gần như không dự báo được chiều của ngày kế tiếp.
+  - 89% lệnh thoát cuối ngày, kỳ vọng nhóm này +0,103R; phần lỗ đến từ các lệnh chạm SL.
+- **Bot:** theo đăng ký, bot tiếp tục gửi luật C (nhãn "chưa qua kiểm định") cho đến khi người dùng quyết định.
+
+## 21. Chương trình mới: BTC, vàng, S&P 500, Nasdaq 100 (thảo luận 14, đăng ký trước, chờ người dùng duyệt)
+Codex 3/3 lượt, **Gemini bị bỏ qua** (hết quota trong ngày), Claude 3/3. Toàn văn ở `discussion_log_14_four_markets.md`.
+
+**Yêu cầu của người dùng (28/11/2026):**
+1. Chỉ giao dịch BTC, vàng, S&P 500, Nasdaq 100.
+2. Ít nhất 1 lệnh mỗi ngày cho mỗi mã.
+3. Mỗi 2 giờ gửi tín hiệu; tin nhắn chỉ gồm mã, chiều, Entry, TP, SL.
+4. Bỏ các rule cũ không cần thiết.
+
+Mục tiêu: **giữ vốn** và **R:R cao nhất có thể**.
+
+**Người dùng chọn:**
+- Dữ liệu vàng và chỉ số qua key Tiingo hoặc Databento, do người dùng tự tạo.
+- Kiểm định trước; chỉ gửi tín hiệu của mã đã qua.
+- Tin nhắn chỉ có Entry/TP/SL.
+- Xóa bot và script nghiên cứu cũ, không commit trước khi xóa.
+
+**Dọn dẹp đã làm (28/11/2026):**
+- Xóa các script của lần thử 1–22: `phase0`, `phase1`, `round2_dev`, `h4d1_dev`, `shock_dev`, `carry`, `orb`, `voltarget`, `pdfade`, `donchian`, `multimarket`, `daily`.
+  - `daily.py` (lần thử #22) chưa từng được commit nên đã mất hẳn; kết quả vẫn còn ở `reports/daily_dev.md`.
+  - Các script khác vẫn còn trong lịch sử git.
+- Gọn `bot.py`, chỉ còn `message()` (mã, chiều, Entry, TP, SL) và `send()`.
+- Tắt task `bottrade-telegram-H1` (luật C); task không bị xóa.
+- **Dừng chạy giấy Donchian ở mục 16** vì code của nó đã bị xóa theo lựa chọn của người dùng.
+- Giữ lại `core.py`, `data.py`, `reports/` và PLAN.md.
+
+**Luật chung (một họ, ít tham số):**
+- **Nến quan sát:** nến H2 cố định mỗi ngày. BTC dùng 00:00–02:00 UTC, mỗi ngày kể cả cuối tuần. Vàng và hai chỉ số dùng 14:00–16:00 UTC theo lịch CME.
+- **Chiều:** giá đóng ≥ giá mở thì LONG, còn lại SHORT.
+- **Vào lệnh:** lệnh market 1 phút sau khi nến đóng.
+- **SL:** cách Entry 1 × ATR(14) H2, làm tròn lên theo tick.
+- **TP:** cách Entry 2R, tức **R:R 2:1 trước phí**; hòa vốn cần win khoảng 33,3%.
+- **Thoát:** chạm TP hoặc SL, hoặc đầu phút cuối của phiên/ngày.
+- **Cơ sở:** nghiên cứu về động lượng trong phiên ở futures và BTC, do Codex dẫn. Đây là bằng chứng gián tiếp: các nghiên cứu nói về nửa giờ đầu và nửa giờ cuối phiên, không phải nến 2 giờ với TP 2R. Lợi thế của luật **chưa xác minh**.
+- **Gần với lần thử đã trượt:** ORB #15 có lãi gộp 0,00R. Giờ quan sát được khóa trước khi chấm.
+
+**Mã và nguồn dữ liệu (khóa trước khi xem P&L):**
+
+| Mã | Nguồn chính | Nếu chỉ có Tiingo |
+|---|---|---|
+| BTC | BTCUSDT perp, Binance M1 + funding (đã có trên đĩa); phí 0,05% + trượt 0,02% mỗi chiều | — |
+| Vàng | MGC, Databento M1 | GLD |
+| S&P 500 | MES, Databento M1 | SPY |
+| Nasdaq 100 | MNQ, Databento M1 | QQQ |
+
+- **CME:** chọn kỳ hạn theo khối lượng phiên trước, roll trước ngày giao nhận/đáo hạn.
+- **ETF:** chỉ dùng phần của khung 14:00–16:00 UTC nằm trong phiên chính; ATR tính trên nến 120 phút hoàn chỉnh từ lúc mở phiên.
+- **Lịch:** tính cả phiên rút ngắn, bỏ ngày sàn đóng cửa.
+- Độ phủ M1, phí thực tế và khả năng vay để SHORT ETF **chưa xác minh**.
+
+**Giữ vốn (áp khi chạy thật và trong mô phỏng danh mục):**
+- Rủi ro tới SL (tính cả phí) ≤ 0,20% NAV mỗi lệnh; cụm hai chỉ số ≤ 0,30%; tổng danh mục ≤ 0,70%.
+- Notional gộp ≤ 1× NAV, tức không đòn bẩy. Nếu 1 lot đã vượt trần thì bỏ lệnh.
+- Khóa lệnh mới khi NAV giảm 0,60% trong ngày hoặc 2% trong tuần (UTC). **Khi chạy thật, khóa giữ vốn được ưu tiên, nên có thể không đủ 1 lệnh/ngày.**
+
+**Cổng từng mã** (chạy riêng từng mã, trước giới hạn danh mục; cần đạt tất cả):
+- Có lệnh khớp ở 100% ngày mở cửa.
+- Kỳ vọng ròng ≥ +0,10R; vẫn dương khi chạy lại khớp lệnh với phí và trượt gấp đôi.
+- Vượt đối chứng luôn LONG (cùng lịch, cùng bracket).
+- Lãi ≥ 4/5 cửa sổ ở dev và ≥ 3/4 quý ở holdout.
+- DD ≤ 25R.
+- Chuỗi lỗ dài nhất và phân vị 95% bootstrap chỉ báo cáo, không dùng để chấm.
+
+**Cổng danh mục:** áp mọi giới hạn giữ vốn theo đúng thứ tự thời gian. DD ≤ 5% NAV ở cả mức chi phí 1× và 2×. Báo số ngày và số lệnh bị khóa của từng mã.
+
+**Dev, holdout, thống kê:**
+- **Dev:** BTC và CME dùng [28/05/2020, 28/11/2025). ETF cần ít nhất 5 năm M1.
+- **Holdout:** [28/11/2025, 28/11/2026), mỗi mã mở đúng một lần sau khi qua dev.
+- **Thống kê:** stationary bootstrap ghép cặp, khối trung bình 14 ngày, cho cả kỳ vọng > 0 và chênh lệch với đối chứng LONG. Lấy p lớn hơn trong hai cho mỗi mã. Holm 5% trên 4 mã; mã chưa chấm tính p = 1.
+
+**Thứ tự:** BTC trước, vì dữ liệu đã có. Ba mã còn lại chạy khi người dùng có key. Trượt thì dừng mã đó.
+
+**Hoãn:** TP 3R. Chỉ xét sau khi 2R đạt, bằng một kỳ kiểm định mới.
+
+**Bot:** xét mỗi 2 giờ. Chỉ gửi lệnh mới của mã đã qua kiểm định, đúng định dạng `Mã, Side, Entry, TP, SL`. Mốc không có lệnh thì im lặng. Vì mỗi mã có 1 lệnh/ngày, **phần lớn các mốc 2 giờ sẽ không có tin.**
+
+**Code tối thiểu:**
+- Thêm bộ đọc M1 và lịch vào `data.py`.
+- Dùng lại `core.outcomes` và `core.run`; thêm hạn thoát theo phiên, phí theo hợp đồng và vòng NAV chung.
+- Test: phiên rút ngắn, gap qua SL, khóa vốn.
+
+**Đã thay đổi trong thảo luận:**
+- Claude: đổi cổng chuỗi lỗ thành chỉ báo cáo (Codex tính xác suất có chuỗi ≥ 16 lệnh lỗ khoảng 39%).
+- Claude: tách cổng tần suất từng mã ra khỏi giới hạn danh mục, vì khóa ngày/tuần sẽ tự làm trượt cổng 100% ngày.
+- Codex: thêm phương án ETF và chạy lại khớp lệnh ở mức chi phí 2×.
+
+**Người dùng duyệt (28/11/2026):** "Duyệt, chạy BTC". Chi tiết cài đặt cho BTC, chốt trước khi chạy, chưa xem kết quả:
+- **Nến:** H2 dựng từ H1 perp, mốc bắt đầu từ epoch, nên các nến H2 bắt đầu ở giờ chẵn UTC. Nến tín hiệu là nến 00:00–02:00 UTC mỗi ngày. ATR(14) tính trên chuỗi H2 liên tục và lấy giá trị tại nến tín hiệu.
+- **Lệnh:** vào ở giá mở M1 lúc 02:01 UTC. SL = 1 × ATR, TP = 2R, cả hai tính từ giá khớp (đã có trượt giá).
+- **Thoát theo giờ:** lấy giá đóng của nến M1 23:58, tức xấp xỉ giá mở phút 23:59. Thời gian giữ là 1.318 phút (02:01 → 23:58).
+- **Chạy bằng** `core.outcomes(bar=2h, sl_atr=1, tp_r=2, hold_min=1318)` và `core.run`.
+- **Làm tròn SL theo tick:** không áp dụng. Tick của BTCUSDT là 0,1 USD, chưa tới 0,01% của R.
+- **Nhân đôi chi phí:** chạy lại `outcomes` với phí và trượt gấp đôi; dùng R của lần chạy lại này.
+- **Dev:** lệnh vào từ 28/05/2020 đến 27/11/2025, gồm mọi ngày lịch. Năm cửa sổ cũ, xếp theo thời điểm thoát lệnh.
+- **Danh mục, khi mới có BTC (chỉ báo cáo tạm):** NAV cộng dồn theo R × 0,20% / (1 + chi phí của lệnh tính theo R), với khóa ngày −0,60% và khóa tuần −2%. Cổng danh mục chỉ chấm khi đủ các mã.
+- **Báo cáo thêm:** chuỗi lỗ dài nhất; phân vị 95% của chuỗi lỗ dài nhất qua 1.000 lần bootstrap khối, mỗi khối 14 lệnh.
+- **Review của Codex trước khi chạy:** không có lỗi chặn. Đã thêm bước dừng nếu M1 có OHLC lỗi hoặc không có lệnh nào.
+- **Hai điểm không sửa, ghi lại cho đầy đủ:**
+  - Khóa ngày/tuần của danh mục cộng dồn tỷ suất từng lệnh thay vì so với NAV đầu ngày/tuần. Sai khác rất nhỏ, và phần này chỉ để báo cáo.
+  - Funding tính trên khoảng (entry, exit] như mọi lần thử trước.
+
+**Kết quả dev BTC, lần thử #23** (28/11/2026, chạy đúng một lần; chi tiết ở `reports/h2rule_btc_dev.md`, danh sách lệnh ở `reports/h2rule_btc_trades.csv`):
+- **Dữ liệu:** M1 đủ 2.894.400/2.894.400 phút, không lỗi. Đủ 2.010/2.010 ngày có lệnh.
+- **Kết quả:**
+
+  | | Luật H2 | Đối chứng luôn LONG |
+  |---|---|---|
+  | Số lệnh | 2.010 | 2.010 |
+  | Win (riêng chạm TP) | 34,7% (24,7%) | — |
+  | Kỳ vọng | **−0,147R** | −0,117R |
+  | Kỳ vọng khi khớp lại với chi phí gấp đôi | −0,290R | — |
+  | PF | 0,78 | — |
+  | Max DD | 305R | 238R |
+  | Tổng | −296R | −235R |
+
+- **Theo cửa sổ:** cả 5 cửa sổ đều lỗ.
+- **Cổng:** đạt 1/6 (tần suất). **Trượt 5 cổng.** **Dừng BTC, holdout vẫn đóng.**
+- **Chẩn đoán (không dùng để chấm):**
+  - LONG −0,138R, SHORT −0,157R: cả hai chiều đều lỗ, tức chiều của nến 00:00–02:00 không dự báo được phần còn lại của ngày.
+  - Chi phí trung vị 0,125R/lệnh, vì SL 1 ATR H2 hẹp. Riêng chi phí đã gần ngang mức kỳ vọng cần có.
+  - Lệnh thoát theo giờ có kỳ vọng +0,213R, nhưng chỉ chiếm 18%. Phần lớn lệnh chạm SL trước TP.
+  - Chuỗi lỗ dài nhất 13 lệnh; phân vị 95% từ bootstrap là 19.
+- **Danh mục chỉ có BTC** (0,20% rủi ro mỗi lệnh): NAV còn 0,594, tức **mất 41% vốn**; max DD 41,4%. Các khóa ngày/tuần không chặn lệnh nào, vì mỗi ngày chỉ có 1 lệnh tối đa −0,20%.
+- **Ý nghĩa cho 3 mã còn lại:** cùng một họ luật đã thất bại rõ trên BTC, nên khả năng vàng/S&P/Nasdaq đạt là thấp (suy luận, chưa kiểm). Holm vẫn tính trên 4 mã; BTC tính p = 1.
+
+## 22. Lần thử #24: H1 theo xu hướng H4 + D1, khung 07:00–23:00 giờ VN (thảo luận 15, đăng ký trước, chờ người dùng duyệt)
+Codex 3/3 lượt, **Gemini bị bỏ qua** (hết quota trong ngày), Claude 3/3. Toàn văn ở `discussion_log_15_h1_trend.md`.
+
+**Yêu cầu của người dùng (28/11/2026):**
+- Ít nhất 1 tín hiệu mỗi ngày.
+- Chỉ nhận tín hiệu trong 07:00–23:00.
+- Vào lệnh trên biểu đồ H1, nhưng phải theo xu hướng lớn của H4 và D1.
+
+**Người dùng đã chọn:**
+- Khung giờ tính theo **giờ Việt Nam (UTC+7)**.
+- **Giữ điều kiện H4 + D1 chặt**, chấp nhận rằng chỉ khoảng 53% số ngày có thể có tín hiệu.
+
+**Đếm trước khi chấm (chỉ dùng giá, không tính lời/lỗ):**
+- Trong dev, H4 và D1 đồng thuận ở ít nhất một nến H1 đóng trong 00:00–15:00 UTC ở **1.053/2.010 ngày (52,4%)**. Codex đếm, Claude kiểm lại bằng Python và ra cùng con số.
+- Theo từng năm: 49–60%.
+- Hai phương án nới, chỉ để tham khảo: H4 chỉ cần giá đóng cùng phía EMA34 → 70,2%; H4 chỉ cần không ngược D1 → 93,5%.
+
+**Luật (BTCUSDT perp; ba mã còn lại chờ key), theo khung 9 bước:**
+- **01 Regime:** không dùng.
+- **02 Bias:**
+  - D1 chốt lúc 00:00 UTC: Close > EMA200 (`ema_sma`) là LONG, Close < EMA200 là SHORT.
+  - H4 lấy nến vừa đóng gần nhất (`core.trend_h4`): Close > EMA34 > EMA89 > EMA200 là LONG, đảo dấu là SHORT.
+  - Chỉ giao dịch khi H4 và D1 cùng chiều. Bỏ qua nếu bằng nhau, thiếu nến, hoặc chưa đủ nến để tính EMA.
+- **03 POI:** không dùng.
+- **04 Setup:** chỉ xét **khối H4 đồng thuận đầu tiên** của ngày. Chỉ xét các nến H1 đóng trong 00:00–15:00 UTC, tức 07:00–22:00 giờ VN.
+- **05 Entry:**
+  - Tín hiệu chính: H1 cắt EMA34 theo hướng đồng thuận, giống `core.base`. Nến trước có Close ≤ EMA34 và nến hiện tại có Close > EMA34 thì LONG; SHORT ngược lại.
+  - **Mốc dự phòng:** nếu hết khối H4 đồng thuận đầu tiên mà chưa có cú cắt, vào theo hướng đồng thuận ở nến H1 đóng cuối khối (03:00, 07:00, 11:00 hoặc 15:00 UTC).
+  - Khớp tại giá mở M1 sau 60 giây, tức trong khoảng 07:01–22:01 giờ VN.
+- **06 Risk:** SL cách giá khớp 2 × ATR(14) H1. Rủi ro tới SL (tính cả chi phí) ≤ 0,20% NAV; notional ≤ 1× NAV.
+- **07 Trade Management:** không dời SL, không chốt từng phần. Tối đa 1 lệnh/ngày, kể cả khi lệnh đầu chạm SL sớm.
+- **08 Exit:** TP ở 2R (R:R 2:1 trên giấy). Nếu chưa chạm TP/SL thì thoát ở giá đóng M1 cuối của 480 phút giữ, muộn nhất 06:01 giờ VN hôm sau. **Lệnh có thể còn mở sau 23:00.**
+- **09:** xem cổng bên dưới.
+
+**Chi phí:** phí 0,05% + trượt giá 0,02% mỗi chiều, cộng funding. Với SL 2 ATR, chi phí ước khoảng 0,11R (chưa xác minh).
+
+**Đối chứng:**
+- **Chính:** chỉ vào ở mốc dự phòng trong cùng các ngày, cùng cách thoát. So R ròng theo ngày lịch; ngày không có lệnh tính 0R.
+- **Chỉ báo cáo:** vào theo chiều D1 lúc 00:01 UTC; tách kết quả nhóm cắt EMA34 và nhóm vào ở mốc dự phòng.
+
+**Cổng (cần đạt tất cả):**
+
+| | Dev [28/05/2020, 28/11/2025) | Holdout [28/11/2025, 28/11/2026) |
+|---|---|---|
+| Tần suất | Đúng 1 tín hiệu ở 100% số ngày đồng thuận (tính trước khóa vốn); báo thêm độ phủ trên ngày lịch | Như dev, và ≥ 100 lệnh |
+| Kỳ vọng ròng | ≥ +0,10R/lệnh | ≥ +0,10R; cận dưới một phía 95% > 0 |
+| Chạy lại với phí và trượt gấp đôi | > 0 | Như dev |
+| So với đối chứng chính (R/ngày) | Cao hơn | Cận dưới một phía 95% của chênh lệch > 0 |
+| Ổn định | Lãi ≥ 4/5 cửa sổ | Lãi ≥ 3/4 quý |
+| Drawdown | ≤ 25R; ≤ 5% NAV ở cả hai mức chi phí | Như dev |
+
+- **Giữ vốn trong mô phỏng NAV:** khóa lệnh mới khi NAV giảm ≥ 0,60% so với đầu ngày, hoặc ≥ 2% so với đầu tuần UTC (tuần bắt đầu thứ Hai).
+- **Bootstrap:** ghép cặp theo ngày, khối trung bình 14 ngày.
+- Đây là lần thử thứ 24, nên dev chỉ dùng để sàng lọc. Holdout chỉ mở khi dev đạt, và chỉ một lần.
+
+**Code tối thiểu:** dùng lại `core.trend_h4`, `core.base`, `outcomes`, `run`. Thêm bộ chọn nến H1 theo D1, khung giờ và mốc dự phòng, cùng phần khóa NAV. Test: ngày mất đồng thuận lúc 04:00 UTC vẫn phải khớp dự phòng lúc 03:01.
+
+**Bot:** chỉ gửi khi luật đã qua kiểm định, đúng định dạng `Symbol, Side, Entry, TP, SL`.
+
+**Người dùng duyệt (28/11/2026):** "Duyệt, chạy dev". Chi tiết cài đặt chốt trước khi chạy, chưa xem kết quả:
+- **Khối H4:** nến H1 đóng ở T thuộc khối có giờ T ∈ {0–3}, {4–7}, {8–11}, {12–15} UTC. Trong mỗi khối, H4 (`core.trend_h4`) và D1 đều không đổi, nên mỗi khối hoặc đồng thuận trọn vẹn, hoặc không.
+- **Ngày của tín hiệu:** là ngày lịch UTC chứa thời điểm T. Nến đóng lúc 00:00 thuộc ngày mới.
+- **Tín hiệu chính:** nến đầu tiên trong khối đồng thuận đầu tiên có `core.base(h1)` = chiều của khối. `core.base` đã bao gồm cú cắt EMA34 theo H4 và điều kiện hai nến liền nhau.
+- **Mốc dự phòng:** nếu không có tín hiệu chính, vào ở nến có T = 3, 7, 11 hoặc 15 giờ của khối đó.
+- **Mô phỏng:** `core.outcomes(sl_atr=2, bar=1h, hold_min=480, tp_r=2)`; chọn lệnh bằng `core.run(reserve=0)`. Lệnh vào muộn nhất 15:01 UTC, thoát muộn nhất 23:01 UTC, nên không chồng sang ngày sau.
+- **Đối chứng chính:** chỉ vào ở mốc dự phòng của cùng khối, mọi thứ khác giữ nguyên. Vì hai bên cùng tập ngày, so R ròng theo ngày lịch tương đương so tổng R.
+- **Báo cáo thêm:** đối chứng vào theo chiều D1 lúc 00:01 UTC mỗi ngày (nến H1 đóng 00:00), cùng cách thoát.
+- **Mô phỏng NAV:**
+  - Lời/lỗ mỗi lệnh = 0,20% × R / (1 + chi phí của lệnh tính theo R), với chi phí theo R = 2 × (phí + trượt) × giá / (2 × ATR H1).
+  - Khóa lệnh mới khi NAV < NAV đầu ngày × (1 − 0,6%) hoặc NAV < NAV đầu tuần (thứ Hai) × (1 − 2%).
+  - DD theo NAV tính trên các lệnh đã đóng. Biến động trong lúc lệnh còn mở thêm tối đa khoảng rủi ro của một lệnh (0,2% cộng gap), nên không mô phỏng từng phút M1.
+- **Nhân đôi chi phí:** chạy lại `outcomes` với phí và trượt gấp đôi.
+- **Review của Codex trước khi chạy, đã sửa:**
+  - Thêm bước dừng nếu H1 thiếu nến hoặc có nến lỗi, vì khi thiếu nến thì `ffill` sẽ giữ một xu hướng đã cũ.
+  - Lệnh nào có cú cắt EMA34 ngay ở giờ dự phòng thì vẫn tính vào nhóm "cắt EMA34".
+  - Báo cáo số ngày mà đối chứng dự phòng có lệnh.
+  - Chặn lỗi khi đối chứng không có lệnh nào.
+- **Review của Codex trước khi chạy, không sửa (kèm lý do):**
+  - File H1 có chứa dữ liệu của kỳ holdout, nhưng bị cắt ở mốc 28/11/2025 ngay sau khi đọc, trước mọi phép tính, giống mọi lần thử trước.
+  - Trần notional 1× không ràng buộc: với 0,20% rủi ro và SL 2 ATR H1, notional cao nhất trong dev khoảng 0,65× (Codex ước tính).
+
+**Kết quả dev, lần thử #24** (28/11/2026, chạy đúng một lần; chi tiết ở `reports/h1trend_dev.md`, danh sách lệnh ở `reports/h1trend_trades.csv`):
+- **Dữ liệu:** H1 và M1 đủ, không lỗi. 1.053/2.010 ngày đồng thuận, tức 52,4%, khớp với số đếm trước khi chạy. Có lệnh ở 100% số ngày đồng thuận.
+- **Tín hiệu:** **868/1.053 lệnh (82%) vào ở mốc dự phòng**, chỉ 185 lệnh có cú cắt EMA34 trong khối đồng thuận đầu tiên. Khi H4 đã xếp đúng thứ tự, giá H1 thường đã nằm sẵn bên phía xu hướng của EMA34, nên ít khi có cú cắt.
+- **Kết quả:**
+
+  | | Luật #24 | Đối chứng dự phòng |
+  |---|---|---|
+  | Số lệnh | 1.053 | 1.053 |
+  | Win | 41,7% | — |
+  | Kỳ vọng | **−0,087R** | −0,082R |
+  | Kỳ vọng khi khớp lại với chi phí gấp đôi | −0,182R | — |
+  | PF | 0,74 | — |
+  | Max DD | 96R | — |
+  | Tổng | −91R | −86R |
+
+- **Theo cửa sổ:** cả 5 cửa sổ đều lỗ.
+- **Mô phỏng NAV** (0,20% rủi ro/lệnh): NAV còn 0,848, tức **mất 15%**; max DD 16%. Khi chi phí gấp đôi: mất 27%, max DD 27%.
+- **Cổng:** đạt 1/7 (tần suất). **Trượt 6 cổng. Dừng luật, holdout vẫn đóng.**
+- **Chẩn đoán (không dùng để chấm):**
+  - Nhóm cắt EMA34: −0,167R. Nhóm vào ở mốc dự phòng: −0,070R. Tín hiệu cắt EMA34 còn tệ hơn vào theo lịch.
+  - LONG −0,089R, SHORT −0,083R.
+  - Vào theo chiều D1 lúc 00:01 UTC mỗi ngày: −0,116R.
+  - Chi phí trung vị 0,085R.
+  - Lệnh thoát theo giờ chiếm 77%, kỳ vọng nhóm này +0,048R; phần lỗ đến từ các lệnh chạm SL.
+
+## 23. Xóa code của toàn bộ luật đã trượt (28/11/2026)
+Người dùng chọn "Xóa hết luật trượt" sau khi xem danh sách 24 luật. Cả 24 luật đều trượt.
+- **Đã xóa:**
+  - `h2rule.py` (#23) và `h1trend.py` (#24). Hai file này chưa từng được commit, nên không còn trong lịch sử git.
+  - Trong `core.py`, xóa các hàm tín hiệu: `signals` (A–H), `base`, `trend_h4`, `to_h4`, `on_h1`, `adx`, `funding_block`, `cost_r`, `taker_share`, `space`, `signals_h4d1`, `signals_shock`, `outcomes_shock`. Các test đi kèm cũng bị xóa.
+- **Giữ lại:**
+  - Trong `core.py`: `ema`, `ema_sma`, `atr`, `resample_full`, `outcomes`, `run`, `metrics`.
+  - `data.py`, `bot.py`.
+  - Toàn bộ `reports/`, PLAN.md, `discussion_log_*.md`, `paper/journal.md`. Đây là hồ sơ để biết luật nào đã thử và tránh thử lặp.
+- **Test:** còn 4 test (`resample_full`, `outcomes`, `truncate`, định dạng tin nhắn), tất cả đều qua.
