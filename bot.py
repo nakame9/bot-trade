@@ -53,6 +53,26 @@ def build_message(d1, now):
 L_DEV = "213 lệnh, win 38.0%, kỳ vọng +0.036R/lệnh, PF 1.06, nhân đôi phí -0.011R"
 
 
+VN = pd.Timedelta(hours=7)  # Vietnam has no DST
+HOLD = pd.Timedelta(days=14)
+
+
+def trade_status(h1, start, side, sl, tp, now):
+    """Where a rule L trade stands, from closed H1 bars since entry; a bar touching both SL and TP counts as SL."""
+    # ponytail: H1 bars, not the backtest's M1 fill; switch to M1 if the status line must match the backtest exactly
+    one = pd.Timedelta(hours=1)
+    bars = h1[(h1.index >= start) & (h1.index + one <= min(now, start + HOLD))]
+    for t, b in bars.iterrows():
+        hit_sl = b.high >= sl if side == -1 else b.low <= sl
+        hit_tp = b.low <= tp if side == -1 else b.high >= tp
+        if hit_sl or hit_tp:
+            return f"Trạng thái: {'❌ đã chạm SL' if hit_sl else '✅ đã chạm TP'} trong nến H1 {t + VN:%H:%M %d/%m} giờ VN\n"
+    if now >= start + HOLD:
+        return f"Trạng thái: ⌛ hết 14 ngày, đóng ở giá {bars.close.iloc[-1]:,.0f}\n"
+    last = h1.close[h1.index + one <= now].iloc[-1]
+    return f"Trạng thái: ⏳ còn mở, chưa chạm SL/TP; giá gần nhất {last:,.0f}\n"
+
+
 def signal_message(h1, now):
     """Rule L (h4d1_dev.py): D1 close vs EMA200 + H4 close crossing EMA34; SL 2 x ATR(14) H4, TP 2R, hold <= 14 days."""
     from core import H4, atr, ema_sma, resample_full, signals_h4d1
@@ -63,7 +83,7 @@ def signal_message(h1, now):
     d1 = resample_full(h1, "1D", 24)
     e200, e34 = ema_sma(d1.close, 200).iloc[-1], ema_sma(h4.close, 34).iloc[-1]
     last_t, close = h4.index[-1], h4.close.iloc[-1]
-    head = (f"Nến H4 đóng gần nhất: {last_t + H4:%d/%m %H:%M} UTC, giá {close:,.0f}\n"
+    head = (f"Nến H4 đóng gần nhất: {last_t + H4 + VN:%H:%M %d/%m} giờ VN ({last_t + H4:%H:%M} UTC), giá {close:,.0f}\n"
             f"D1: giá {d1.close.iloc[-1]:,.0f} {'trên' if d1.close.iloc[-1] > e200 else 'dưới'} EMA200 ({e200:,.0f}) | "
             f"H4: giá {'trên' if close > e34 else 'dưới'} EMA34 ({e34:,.0f})\n")
     tail = (f"Kiểm định dev 2020-2025 (biến thể L): {L_DEV}. CHƯA QUA ngưỡng (cần >= +0.10R).\n"
@@ -72,10 +92,13 @@ def signal_message(h1, now):
     def levels(t):
         side, px, risk = int(d.at[t]), h4.close.at[t], 2 * a.at[t]
         sl, tp = px - side * risk, px + side * 2 * risk
-        return (f"{'🟢 LONG' if side == 1 else '🔴 SHORT'} BTC/USDT perp, tín hiệu H4/D1 lúc {t + H4:%d/%m %H:%M} UTC\n"
+        age = (now - (t + H4)) / pd.Timedelta(hours=1)
+        return (f"{'🟢 LONG' if side == 1 else '🔴 SHORT'} BTC/USDT perp, tín hiệu H4/D1 lúc {t + H4 + VN:%H:%M %d/%m} giờ VN "
+                f"({t + H4:%H:%M} UTC), cách đây {age:.0f} giờ\n"
                 f"Entry: ~{px:,.0f} (vào ở giá mở M1, 60 giây sau khi nến H4 đóng)\n"
                 f"SL: {sl:,.0f} (2 x ATR H4 = {risk:,.0f})\n"
-                f"TP: {tp:,.0f} (2R) | giữ tối đa 14 ngày\n")
+                f"TP: {tp:,.0f} (2R) | giữ tối đa 14 ngày\n"
+                + trade_status(h1, t + H4, side, sl, tp, now))
 
     if d.iloc[-1] != 0:
         return "📣 TÍN HIỆU MỚI\n" + levels(last_t) + head + tail

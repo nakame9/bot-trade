@@ -253,7 +253,24 @@ def test_pdfade():
     assert signals(m2).loc[d].side == 1 and abs(signals(m2).loc[d].ATR - r.ATR) < 1e-12
 
 
+def test_trade_status():
+    from bot import trade_status
+    idx = pd.date_range("2026-01-01", periods=6, freq="h", tz="UTC")
+    h1 = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}, index=idx)
+    now, start = idx[-1] + pd.Timedelta(hours=1), idx[1]
+    assert "còn mở" in trade_status(h1, start, -1, 105, 90, now)
+    h1.loc[idx[3], "low"] = 89  # short hits TP
+    assert "chạm TP" in trade_status(h1, start, -1, 105, 90, now)
+    h1.loc[idx[3], "high"] = 106  # same bar also hits SL -> SL first
+    assert "chạm SL" in trade_status(h1, start, -1, 105, 90, now)
+    h1.loc[idx[0], "low"] = 50  # before entry: ignored by a long
+    h1.loc[idx[3], ["high", "low"]] = 101, 99
+    assert "còn mở" in trade_status(h1, start, 1, 95, 110, now)
+    assert "hết 14 ngày" in trade_status(h1, start, 1, 95, 110, start + pd.Timedelta(days=15))
+
+
 if __name__ == "__main__":
+    test_trade_status()
     test_pdfade()
     test_donchian_status()
     test_donchian()

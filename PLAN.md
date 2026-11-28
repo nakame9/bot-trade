@@ -775,3 +775,188 @@ Báo cáo thêm, không dùng để chấm: chi phí quy ra R, phân bố R:R d�
 - Mức phí, độ trễ và trượt giá thực tế.
 - Lịch sử dài của open interest.
 - Các ngưỡng 0,10R, 1,2 và 12R là ngưỡng thử nghiệm do các bên đề xuất, không lấy từ nghiên cứu nào.
+
+## 19. Kế hoạch đa thị trường theo khung 9 bước: 4 luật spot/ETF + 4 luật futures (thảo luận 11 và 12, chưa chạy, chờ người dùng duyệt)
+- **Nguồn:** thảo luận 11 (spot/ETF) và 12 (futures). Codex đủ 3/3 lượt mỗi thảo luận, **Gemini bị bỏ qua** (hết quota trong ngày, 0/3 lượt), Claude 3/3 lượt. Toàn văn ở `discussion_log_11_multimarket.md` và `discussion_log_12_futures.md`.
+- **Viết lại (28/11/2026):** người dùng yêu cầu trình bày lại theo khung 9 bước (Market Regime → HTF Bias → POI → Setup → Entry Trigger → Risk Management → Trade Management → Exit Strategy → Backtest & Journal). **Luật không thay đổi.** Bước nào luật không dùng thì ghi "không dùng", vì thêm thành phần sẽ thêm tham số và thêm phép thử.
+
+**Yêu cầu của người dùng (28/11/2026):**
+- Giao dịch ngoài BTC: cổ phiếu Mỹ, cổ phiếu Việt Nam, ETF/chỉ số, vàng qua token Binance, altcoin.
+- **Mỗi thị trường một luật riêng.**
+- Thêm futures (crypto perp Binance và ES/NQ/GC), cả long lẫn short, có đòn bẩy (chưa nói mức), vẫn giữ 4 luật spot/ETF.
+
+**Tám luật, đăng ký cùng lúc trước lần dev đầu tiên.** Hiệu quả của cả tám **chưa xác minh**.
+
+| Mã | Ký hiệu | Chiều | Dev bắt đầu | Giai đoạn |
+|---|---|---|---|---|
+| ETHUSDT spot | S1 | Mua hoặc tiền mặt | 01/01/2020 | A |
+| PAXGUSDT spot | S2 | Mua hoặc tiền mặt | 01/01/2021 | A |
+| SPY | S3 | Mua hoặc tiền mặt | 01/01/2010 | B |
+| E1VFVN30 | S4 | Mua hoặc tiền mặt | 01/01/2016 | B |
+| ETHUSDT perp (USDⓈ-M) | F1 | Long/short | 01/01/2020 | A |
+| ES | F2 | Long/short | 01/01/2018 | B |
+| NQ | F3 | Long/short | 01/01/2018 | B |
+| GC | F4 | Long/short | 01/01/2018 | B |
+
+### Bước 01. Market Regime
+- **Không dùng ở cả 8 luật.** Luật vào và ra không phụ thuộc trạng thái thị trường.
+- **Lý do:** lần thử #16 (điều chỉnh tỷ trọng theo biến động) chỉ giảm drawdown 5% so với chuẩn tĩnh, trong khi ngưỡng yêu cầu là 25%. Mỗi bộ lọc regime cần ngưỡng riêng, và mỗi biến thể là một phép thử mới.
+- **Chỉ báo cáo (không dùng để chấm):** kết quả tách theo năm và theo 4 đoạn của dev, để thấy luật tốt hay xấu ở giai đoạn nào.
+
+### Bước 02. HTF Bias (khung lớn)
+| | Bias | Kết quả |
+|---|---|---|
+| S1 | Lợi suất 28 ngày của ETHBTC | Dương thì giữ ETH, ngược lại tiền mặt |
+| S2 | Không có bước riêng | Hướng do breakout ở bước 03 quyết định |
+| S3 | Giá đóng điều chỉnh so với SMA100 phiên | Trên thì giữ SPY, ngược lại tiền mặt |
+| S4 | Không dùng | Luật bắt nhịp hồi ngắn hạn, không theo xu hướng |
+| F1 | Lợi suất 28 ngày của giá perp | Dương thì long, âm thì short, bằng 0 thì tiền mặt |
+| F2 | Giá đóng phiên so với SMA100 phiên | Trên thì long, dưới thì short, bằng thì tiền mặt |
+| F3 | Lợi suất 63 phiên | Dương thì long, âm thì short, bằng 0 thì tiền mặt |
+| F4 | Không có bước riêng | Hướng do breakout ở bước 03 quyết định |
+
+### Bước 03. POI (vùng giá)
+- **S2 và F4:**
+  - Đỉnh và đáy của 55 phiên D1 trước là mức vào lệnh.
+  - Đáy 20 phiên (với long) và đỉnh 20 phiên (với short) là mức thoát.
+- **S1, S3, S4, F1, F2, F3:** không dùng.
+- **Lý do không thêm POI:** lần thử #18 (fade đỉnh/đáy ngày trước, TP tại pivot) có win rate 64,4% nhưng kỳ vọng −0,056R/lệnh.
+
+### Bước 04. Setup (thời điểm xét điều kiện)
+| | Setup |
+|---|---|
+| S1, F1 | Cuối Chủ nhật UTC |
+| S3, F2, F3 | Đóng phiên cuối tuần (NYSE với S3, CME với F2/F3) |
+| S2 | Mỗi lần nến D1 đóng: đang tiền mặt và giá đóng trên đỉnh 55 ngày trước |
+| F4 | Mỗi lần nến D1 đóng: giá đóng trên đỉnh hoặc dưới đáy 55 phiên trước |
+| S4 | Cuối tuần, khi đang giữ tiền mặt và lợi suất điều chỉnh 5 phiên ≤ −3% |
+
+### Bước 05. Entry Trigger
+- **Không có trigger ở khung nhỏ.** Lệnh vào tại giá mở ngay sau setup.
+  - **Crypto (S1, S2, F1):** giá mở M1 lúc 00:01 UTC ngày kế tiếp.
+  - **Cổ phiếu, ETF, futures (S3, F2, F3, F4):** giá mở phiên kế tiếp theo lịch sàn.
+  - **S4:** giá mở phiên kế tiếp. Bỏ lệnh nếu giá mở ở mức trần.
+- **Lý do:** các lần thử dùng trigger ngắn hạn, ORB (#15) và đánh ngược cú sốc H2 (#12), đều có lãi gộp gần 0 nên phí ăn hết.
+
+### Bước 06. Risk Management
+**Khối lượng:**
+- **Spot/ETF:** mỗi lần vào dùng 100% NAV.
+- **Futures:** cổng được chấm ở **1×**, tức |notional| = NAV, đặt lại mỗi lần mở lệnh, đảo chiều hoặc roll.
+  - Mô phỏng thêm **2×**, stress **3×**. Ở mỗi mức báo cáo NAV thấp nhất, drawdown và số lần bị thanh lý hoặc đóng cưỡng bức.
+  - Nếu ở dev có lần bị thanh lý với 2× thì ghi "không dùng được ở 2×", kể cả khi 1× đạt.
+  - Mức đòn bẩy thực tế khi giao dịch chờ người dùng chốt.
+
+**Stop loss:**
+- **S1, S3, F1, F2, F3:** không có SL theo giá. Lệnh chỉ đóng khi tín hiệu đổi ở lần xét tuần sau.
+- **S2, F4:** SL chính là mức thoát kênh 20 phiên ở bước 03.
+- **S4:** không có SL. Lệnh giữ cố định đến T+5.
+
+**Ký quỹ:**
+- **ETH perp:** isolated margin, tính theo mark M1, funding theo từng bản ghi `fundingTime`, ký quỹ duy trì theo bậc.
+- **CME:** hạch toán theo settlement, ký quỹ qua đêm, làm tròn xuống số hợp đồng nguyên khi kiểm tra khả thi.
+
+**Chi phí mỗi chiều** (giả định, **chưa xác minh**; người dùng chốt theo tài khoản thật trước khi chạy dev):
+
+| | Phí | Trượt giá | Khác |
+|---|---|---|---|
+| S1 ETH spot | 0,10% | 0,02% | |
+| S2 PAXG | 0,10% | 0,10% | Hạn mức theo thanh khoản M1, chốt trước dev |
+| S3 SPY | 0% | 0,02% | |
+| S4 E1VFVN30 | 0,15% | 0,10% | Thuế bán 0,10% |
+| F1 ETH perp | 0,05% (taker) | 0,02% | Funding |
+| F2/F3/F4 | 2,24 / 2,24 / 2,51 USD mỗi hợp đồng (mức tham chiếu IBKR do Codex dẫn) | 1 tick | |
+
+### Bước 07. Trade Management
+- **Không chốt lời từng phần, không có TP cố định.**
+- **S2, F4:** mức thoát kênh 20 phiên tự di chuyển sau mỗi nến D1, nên đây chính là kiểu dời SL. Lần thử Donchian (#17) cho thấy chính cách thoát theo kiểu dời SL mới tạo ra lợi thế.
+- **Futures (F2, F3, F4):** roll hợp đồng.
+  - ES/NQ roll theo lịch CME.
+  - GC roll 5 phiên trước mốc First Position hoặc First Notice, lấy mốc nào sớm hơn.
+  - Roll không tính là một vòng giao dịch.
+- **S4:** khóa theo lịch thanh toán T+2, không quản lý thêm.
+
+### Bước 08. Exit Strategy
+| | Thoát lệnh |
+|---|---|
+| S1, S3 | Lần xét tuần sau mà bias không còn dương thì bán, về tiền mặt |
+| F1, F2, F3 | Tín hiệu đổi dấu thì đảo chiều; bằng 0 thì về tiền mặt |
+| S2 | Giá đóng D1 dưới đáy 20 ngày trước thì bán |
+| F4 | Long thoát khi đóng dưới đáy 20 phiên, short thoát khi đóng trên đỉnh 20 phiên; phá kênh 55 phiên theo hướng ngược thì đảo chiều |
+| S4 | Bán tại giá mở phiên T+5 tính từ ngày mua; hoãn nếu giá ở sàn hoặc mã bị đình chỉ |
+
+### Bước 09. Backtest & Journal
+**Tách dữ liệu:** dev kết thúc trước 28/11/2024. **Holdout lịch sử chung là [28/11/2024, 28/11/2026).**
+- Điều kiện đã kiểm tra: dự án chưa từng chấm các mã này. SPY chỉ được dùng dưới dạng danh sách ngày phiên (`data/spy_sessions.csv`, không có giá) để kiểm lịch cho ORB. ETH ở mục 17 chỉ được bàn, chưa chạy.
+- Nếu dữ liệu holdout của mã nào đã ảnh hưởng đến việc chọn luật thì mã đó chuyển sang kỳ forward.
+
+**Đối chứng:** mỗi kỳ bắt đầu bằng tiền mặt. Δ = lợi suất ngày ròng của luật trừ lợi suất ngày của đối chứng.
+- **Spot/ETF:** mua và giữ, với tỷ trọng ban đầu bằng tỷ trọng NAV bình quân của luật ở dev. Khóa trước holdout.
+- **Futures:** long cuốn kỳ hạn (ETH: long perp có funding), với tỷ trọng ban đầu bằng phơi nhiễm tuyệt đối bình quân ở dev, tối đa 100%. Khóa trước holdout. Câu hỏi được kiểm định: thêm nhánh short có tốt hơn chỉ giữ long không.
+- Mua và giữ 100% chỉ dùng để tham chiếu.
+
+| Cổng (cần đạt tất cả) | Dev | Holdout |
+|---|---|---|
+| Số vòng đã khớp (chỉ tính thoát hoặc đảo chiều theo tín hiệu) | ≥ 12 | ≥ 4 |
+| NAV ròng | CAGR > 0, drawdown tối đa ≤ đối chứng | Như dev |
+| Vượt đối chứng | Δ trung bình > 0 toàn kỳ và ở ≥ 3/4 đoạn bằng nhau | Δ trung bình > 0 và p một phía ≤ 0,00625 |
+| Nhân đôi phí và trượt giá | Δ trung bình vẫn > 0 | Như dev |
+
+- **Cách tính p:** stationary bootstrap trên Δ, khối trung bình 20 phiên.
+- **Bonferroni chia cho 8,** kể cả mã dừng sớm hoặc không chạy được. Thảo luận 11 ban đầu chia cho 4 (p ≤ 0,0125); thảo luận 12 đổi thành 8.
+- **Thiếu mẫu:** đếm số vòng trước khi xem P&L. Dưới sàn thì ghi **thiếu mẫu** và dừng, không nới ngưỡng. SPY (dự kiến 1–4 vòng/năm, chưa xác minh) có nguy cơ thiếu mẫu ở holdout; điều này được chấp nhận trước.
+- **Trình tự:** mỗi mã chạy dev một lần. Qua dev và được duyệt riêng thì mở holdout một lần. Qua holdout thì chỉ chuyển sang chạy giấy. R và Calmar không dùng làm cổng.
+- **Báo cáo (không dùng để chấm):** P&L và số vòng tách theo long/short; kết quả ở 1×/2×/3×; kết quả theo từng năm.
+
+**Hạn chế ghi trước:**
+- **ETH:** trùng thời gian với nghiên cứu BTC. Chưa luật nào được chấm trên giá ETH, nhưng kinh nghiệm từ BTC có thể đã ảnh hưởng đến cách chọn luật.
+- **ES và NQ:** có thể cho kết quả rất giống nhau, nên hai kết quả đạt không phải hai bằng chứng độc lập. Mức tương quan **chưa xác minh**.
+- **S3 và F2:** dùng cùng ngưỡng SMA100.
+
+**Nhật ký:** mỗi tín hiệu (backtest, chạy giấy và tin nhắn bot) ghi đủ 9 mục theo khung này:
+1. Regime: ghi "không dùng".
+2. Bias và giá trị của nó.
+3. Mức POI, nếu có.
+4. Thời điểm setup.
+5. Giá vào.
+6. Khối lượng, đòn bẩy và mức SL hoặc mức thoát.
+7. Cách quản lý lệnh.
+8. Điều kiện thoát.
+9. Kết quả sau khi đóng lệnh.
+
+**Dữ liệu:**
+- **Crypto (S1, S2, F1):** Binance REST. `data.py` đã có klines spot/perp và funding; cần thêm khung `1d` và mark M1. PAXG spot niêm yết 08/2020, theo thông báo Binance do Codex dẫn.
+- **SPY:** Tiingo EOD. Dùng giá gốc để khớp, giá điều chỉnh để tính tín hiệu, cổ tức và chia tách tính vào NAV.
+- **E1VFVN30:** CSV xuất từ CafeF theo năm, lưu bản gốc và SHA-256; áp lô, trần/sàn và lịch thanh toán. Độ phủ **chưa xác minh**.
+- **ES/NQ/GC:** dữ liệu theo từng kỳ hạn qua Databento (có phí, có tín dụng thử) hoặc CSV. Nguồn miễn phí đủ độ phủ **chưa xác minh**. Tín hiệu tính trên chuỗi nối theo tỷ lệ; khớp lệnh và P&L tính trên giá gốc của hợp đồng đang giữ. SPY/QQQ/GLD chỉ để thăm dò, không dùng để chấm.
+
+**Hai giai đoạn:**
+- **A, chạy được ngay:** S1, S2, F1. Chỉ cần dữ liệu Binance.
+- **B:** S3, S4, F2, F3, F4. Chỉ bắt đầu khi người dùng tự tạo API key Tiingo và Databento, và tự xuất CSV từ CafeF. Bot không tạo tài khoản thay người dùng.
+
+**Code (diff tối thiểu):**
+- Thêm khung `1d` và mark M1 vào `data.py`.
+- Viết một vòng NAV D1 đọc CSV, dựa trên `voltarget.py`, có phần roll và thanh lý.
+- Thêm bộ đọc CSV theo kỳ hạn.
+- Thêm một test tổng hợp kiểm tra khớp ở phiên sau, khóa thanh toán, roll và funding.
+- Mô phỏng M1 trong `core.py` giữ nguyên.
+
+**Đã thay đổi so với đề xuất ban đầu:**
+- **Holdout:** Codex (thảo luận 11) đề xuất holdout forward 24 tháng. Claude đề nghị dùng holdout lịch sử vì chưa chấm các mã này; Codex đồng ý.
+- **Claude thêm:** đăng ký trước việc SPY có thể thiếu mẫu; chia hai giai đoạn theo nguồn dữ liệu; báo cáo P&L tách theo chiều.
+- **Codex thêm:** đối chứng theo tỷ trọng bình quân; bỏ R và Calmar khỏi cổng; chấm ở 1× và stress 2×/3×.
+- **NQ:** Claude đề xuất bỏ NQ vì trùng với ES. NQ được giữ lại vì người dùng đã chọn ES/NQ/GC.
+
+**Hoãn:**
+- XAUUSDT perp: ra mắt 01/2026, sau mốc dev.
+- Bán khống với spot/ETF.
+- SL/TP trong phiên.
+- Lọc regime và POI cho các luật chưa có hai bước này.
+- Tự động tải CafeF.
+- SOL và rổ altcoin (survivorship bias).
+- Cổ phiếu riêng lẻ Mỹ/Việt Nam: cần danh mục theo thời điểm và danh sách mã bị hủy niêm yết.
+
+**Người dùng cần quyết định trước khi đăng ký chính thức:**
+- (a) Duyệt 8 luật và bảng cổng ở trên.
+- (b) Chốt mức phí thật cho từng thị trường.
+- (c) Có làm giai đoạn B không. Nếu có, bạn tự tạo API key Tiingo và Databento, và tự xuất CSV từ CafeF.
+- (d) Mức đòn bẩy định dùng khi giao dịch. Cổng chỉ chấm ở 1×; 2× và 3× chỉ để báo cáo.
