@@ -573,7 +573,57 @@ Nếu không đủ mẫu thì ghi là "chưa đủ bằng chứng".
   - Lệnh chạm stop lỗ −1,29R, nặng hơn −1R vì phải cộng phí.
 - **Không có ứng viên.** Dừng ORB, holdout vẫn đóng, không xây luồng tín hiệu.
 
-## 14. Điều chưa xác minh
+## 14. Hướng #16: điều chỉnh tỷ trọng BTC theo biến động (đăng ký trước, chờ người dùng duyệt)
+Thảo luận giữa Codex (đủ 3/3 lượt) và Claude (đủ 3/3 lượt). Gemini bị bỏ qua vì lỗi 503 và lỗi mạng. Toàn văn ở `discussion_log_8_voltarget.md`.
+
+**Đây là công cụ quản lý rủi ro, không phải tín hiệu kiếm lời.**
+- **Lý do chọn hướng này:** qua 15 lần thử, mọi tín hiệu đoán giá đều cho lợi nhuận gộp gần bằng 0. Vì vậy câu hỏi lần này là: giữ cùng mức tiếp xúc BTC trung bình, nhưng giảm tỷ trọng khi thị trường biến động mạnh, thì có cắt được drawdown mà không mất quá nhiều lợi nhuận không?
+- **Nguồn tham khảo:** Liu, Tsyvinski & Wu (2022); một nghiên cứu lặp lại chiến lược momentum trên perp của Binance; một ghi chú của Bloomberg về volatility targeting. Các nguồn này do Codex trích dẫn, **Claude chưa kiểm tra lại**. Gemini không truy cập được.
+
+**Quy tắc (một biến thể, 3 tham số đặt sẵn theo thông lệ, không tối ưu trên dữ liệu):**
+- **Dữ liệu:** BTCUSDT spot D1 của Binance (dùng lịch sử từ 2019-09 để tính tín hiệu).
+- **Lịch cân bằng:** mỗi thứ Hai, tại giá mở cửa D1 (UTC).
+- **Tỷ trọng BTC:** w = min(1; 0,30/σ̂). σ̂ là độ lệch chuẩn mẫu của 30 lợi suất log theo ngày, tính đến hết thứ Bảy, nhân √365. Nếu σ̂ = 0 thì w = 1.
+- **Phần còn lại:** giữ USDT, lãi 0%.
+- **Chi phí:** phí spot 0,10% mỗi chiều (Claude sửa từ 5 bp mà Codex đề xuất, để khớp với giả định đã dùng ở vòng carry) và trượt giá 2 bp mỗi chiều.
+- **Bắt đầu và kết thúc mỗi kỳ:** khởi đầu bằng USDT vào thứ Hai đầu tiên của kỳ, tất toán tại giá đóng D1 cuối kỳ.
+
+**Đối chứng:**
+- **Chuẩn tĩnh (để chấm đạt/trượt):** tỷ trọng cố định bằng trung bình các tỷ trọng mục tiêu thứ Hai trên tập phát triển. Khóa con số này cho cả hai kỳ, cân bằng cùng lịch, cùng chi phí. Báo cáo cả tỷ trọng BTC thực tế bình quân của hai bên.
+- **Tham chiếu (không dùng để chấm):** mua và giữ 100% BTC.
+
+**Ngưỡng, áp dụng cho từng kỳ:** tập phát triển trước; nếu đạt mới chạy holdout đúng một lần, cần duyệt riêng. Cần đạt tất cả:
+- Drawdown tối đa (theo NAV cuối ngày) giảm ít nhất 25% tương đối so với chuẩn tĩnh.
+- CAGR ròng thấp hơn chuẩn tĩnh không quá 2 điểm %/năm.
+- Sharpe ròng (theo ngày, năm hóa bằng √365) ít nhất bằng chuẩn tĩnh.
+
+**Chỉ báo cáo, không dùng để chấm:** sai số bám mục tiêu biến động 30%, tính theo các khối 28 ngày.
+
+**Quy tắc dừng:**
+- Trượt bất kỳ ngưỡng nào: dừng biến thể này, bot chỉ còn vai trò theo dõi rủi ro.
+- Qua cả hai kỳ: bot gửi tín hiệu tỷ trọng mô phỏng, do người dùng duyệt.
+- Kể cả khi đạt, đây **không phải** nguồn thu nhập 10 USD/ngày. Lợi nhuận vẫn phụ thuộc vào việc giá BTC tăng hay giảm.
+
+**Kết quả dev** (28/11/2026, đã được duyệt, chạy đúng một lần; chi tiết ở `reports/voltarget_dev.md`):
+
+Kỳ đánh giá: 01/06/2020 → 27/11/2025, gồm 287 lần cân bằng vào thứ Hai. Tỷ trọng mục tiêu trung bình là 0,617.
+
+| | CAGR ròng | Drawdown tối đa | Sharpe | Biến động năm |
+|---|---|---|---|---|
+| Theo biến động | 34,6% | 54,6% | 1,04 | 34,0% |
+| Chuẩn tĩnh (0,62) | 32,9% | 57,3% | 0,97 | 35,9% |
+| Mua và giữ 100% BTC | 49,0% | 76,6% | 0,97 | 58,4% |
+
+- **So với chuẩn tĩnh, theo từng ngưỡng:**
+  - CAGR cao hơn 1,69 điểm % (**đạt**).
+  - Sharpe cao hơn 0,07 (**đạt**).
+  - Drawdown chỉ còn 95% của chuẩn tĩnh, trong khi ngưỡng yêu cầu ≤ 75% (**trượt**).
+- **Không có ứng viên.** Holdout vẫn đóng.
+- **Chẩn đoán:**
+  - Phần lớn mức giảm drawdown so với giữ 100% BTC (từ 76,6% xuống 57,3%) đến từ việc **nắm ít BTC hơn**, không đến từ việc canh thời điểm theo biến động.
+  - Biến động thực tế bám sát mục tiêu 30%: trung vị 31,1%, sai số tuyệt đối trung bình 7,2%. Chỉ số này chỉ để báo cáo, không dùng để chấm.
+
+## 15. Điều chưa xác minh
 - Tần suất tín hiệu thực tế.
 - Độ phủ dữ liệu lịch sử BTCUSDT perpetual trên Binance.
 - Mức phí, độ trễ và trượt giá thực tế.

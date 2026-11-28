@@ -108,6 +108,22 @@ def quality(df, freq="1h"):
     }
 
 
+def manifest(out="reports/data_manifest.md"):
+    """SHA-256 + size of every cached data file, so a report can be tied to the exact data it used."""
+    import hashlib
+    import sys
+    import numpy
+    rows = [f"| {f.name} | {f.stat().st_size} | {hashlib.sha256(f.read_bytes()).hexdigest()} |" for f in sorted(DATA.glob("*.csv"))]
+    text = (f"# Data manifest\n\nPython {sys.version.split()[0]}, pandas {pd.__version__}, numpy {numpy.__version__}\n\n"
+            "| file | bytes | sha256 |\n|---|---|---|\n" + "\n".join(rows) + "\n")
+    Path(out).write_text(text, encoding="utf-8")
+    return out
+
+
 if __name__ == "__main__":
-    print(fetch())
-    print(quality(load()))
+    import sys
+    if sys.argv[1:] == ["manifest"]:
+        print(manifest())
+    else:
+        print(fetch())
+        print(quality(load()))

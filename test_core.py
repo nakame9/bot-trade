@@ -167,7 +167,29 @@ def test_orb_trade():
     assert orb_trades(m1, f, [d]).iloc[0].status == "faded before entry"
 
 
+def test_voltarget():
+    """Monday weight uses returns through Saturday only; flat price -> NAV falls only by the entry and exit costs."""
+    from voltarget import FEE, SLIP, monday_weights, simulate
+    rng = np.random.default_rng(3)
+    idx = pd.date_range("2024-01-01", periods=120, freq="D", tz="UTC")
+    c = 40000 * np.exp(np.cumsum(rng.normal(0, 0.03, len(idx))))
+    d1 = pd.DataFrame({"open": np.r_[c[0], c[:-1]], "close": c}, index=idx)
+    w = monday_weights(d1, idx[0], idx[-1])
+    m = w.index[3]
+    r = np.log(d1.close / d1.close.shift())
+    past = r[(r.index <= m - pd.Timedelta(days=2))].dropna().iloc[-30:]
+    assert abs(w[m] - min(1, 0.30 / (past.std(ddof=1) * np.sqrt(365)))) < 1e-12
+    d2 = d1.copy()
+    d2.loc[d2.index >= m - pd.Timedelta(days=1), ["open", "close"]] *= 3  # Sunday onward changes must not move Monday's weight
+    assert abs(monday_weights(d2, idx[0], idx[-1])[m] - w[m]) < 1e-12
+    flat = pd.DataFrame({"open": 100.0, "close": 100.0}, index=idx)
+    nav, _ = simulate(flat, pd.Series(1.0, index=[idx[7]]), idx[-1] + pd.Timedelta(days=1))
+    expect = (1 - SLIP) * (1 - FEE) / ((1 + SLIP) * (1 + FEE))
+    assert abs(nav.iloc[-1] - expect) < 1e-12
+
+
 if __name__ == "__main__":
+    test_voltarget()
     test_orb_calendar_and_dst()
     test_orb_trade()
     test_carry_settle()
