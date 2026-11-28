@@ -269,7 +269,44 @@ def test_trade_status():
     assert "hết 14 ngày" in trade_status(h1, start, 1, 95, 110, start + pd.Timedelta(days=15))
 
 
+def test_multimarket():
+    from multimarket import DAY, round_trips, simulate, targets
+    days = pd.date_range("2021-01-01", periods=5, freq="D", tz="UTC")
+    close = pd.Series([100.0, 110, 120, 90, 100], index=days)
+    fills = pd.Series([100.0, 105, 115, 95, 100], index=days)
+    tgt = pd.Series([1.0, 1, 0, 0], index=days[:4])  # buy at fill of day 2, sell at fill of day 4
+    nav, expo, tr, liq = simulate(days, close, fills, tgt, 1.0, 0.001, 0.0)
+    q = 1 / (105 * 1.001)
+    assert abs(nav.iloc[2] - q * 120) < 1e-12 and nav.iloc[0] == 1.0  # spot: coins x close after the buy fee
+    assert abs(nav.iloc[3] - q * 95 * 0.999) < 1e-12 and len(tr) == 1 and liq is None  # sold at day 4 fill, fee
+    npp, _, _, _ = simulate(days, close, fills, pd.Series([1.0], index=days[:1]), 2.0, 0.001, 0.0, perp=True)
+    assert abs(npp.iloc[1] - (1 - 2 * 0.001 + (2 / 105) * (110 - 105))) < 1e-12  # perp: notional = lev x NAV, fee from collateral
+    assert round_trips(tgt) == 1 and round_trips(pd.Series([1.0, -1, -1, 0])) == 2
+    # funding: a long pays a positive rate, a short receives it; the 00:00 record uses the position before the fill
+    f = pd.DataFrame({"rate": [0.01, 0.01], "mark": [100.0, 100.0]}, index=[days[1], days[2] + pd.Timedelta(hours=8)])
+    nl, _, _, _ = simulate(days, close, fills, pd.Series([-1.0], index=days[:1]), 1.0, funding=f)
+    ns, _, _, _ = simulate(days, close, fills, pd.Series([-1.0], index=days[:1]), 1.0)
+    assert abs((nl.iloc[2] - ns.iloc[2]) - (1 / 105) * 100 * 0.01) < 1e-12  # short at day 2 fill: only the 08:00 record
+    # liquidation at 10x: long entered at 105, liquidation price 105 * (1 - 0.1 + 0.005)
+    mark = pd.DataFrame({"high": close, "low": close}, index=days)
+    mark.loc[days[3], "low"] = 105 * 0.905
+    nv, _, tr10, liq = simulate(days, close, fills, pd.Series([1.0], index=days[:1]), 10.0, mark=mark)
+    assert liq == days[3] and nv.iloc[3:].eq(0).all() and tr10.side.iloc[-1] == 1.0
+    mark.loc[days[3], "low"] = 105 * 0.906
+    assert simulate(days, close, fills, pd.Series([1.0], index=days[:1]), 10.0, mark=mark)[3] is None
+    # weekly rules start in cash until the first Sunday in the period; S2 ignores breakouts before the start
+    idx = pd.date_range("2020-10-01", "2021-03-01", freq="D", tz="UTC")
+    up = pd.DataFrame({"close": np.linspace(100, 200, len(idx))}, index=idx)
+    up["high"], up["low"] = up.close, up.close
+    t1 = targets("F1", up, pd.Timestamp("2021-01-01", tz="UTC"))
+    first_sun = t1.index[t1.index.dayofweek == 6][0]
+    assert (t1[t1.index < first_sun] == 0).all() and t1[first_sun] == 1
+    t2 = targets("S2", up, pd.Timestamp("2021-01-01", tz="UTC"))
+    assert t2.iloc[0] == 1 and t2.index[0] == pd.Timestamp("2021-01-01", tz="UTC")  # new 55-day high on day 1 is a fresh signal
+
+
 if __name__ == "__main__":
+    test_multimarket()
     test_trade_status()
     test_pdfade()
     test_donchian_status()

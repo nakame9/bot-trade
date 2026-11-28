@@ -960,3 +960,75 @@ Báo cáo thêm, không dùng để chấm: chi phí quy ra R, phân bố R:R d�
 - (b) Chốt mức phí thật cho từng thị trường.
 - (c) Có làm giai đoạn B không. Nếu có, bạn tự tạo API key Tiingo và Databento, và tự xuất CSV từ CafeF.
 - (d) Mức đòn bẩy định dùng khi giao dịch. Cổng chỉ chấm ở 1×; 2× và 3× chỉ để báo cáo.
+
+### 19c. Phê duyệt và chi tiết cài đặt giai đoạn A (28/11/2026, ghi TRƯỚC khi chạy, chưa xem kết quả)
+**Người dùng duyệt:** "hãy làm việc đã lên trong plan", và trả lời ba câu hỏi:
+- (a) Duyệt 8 luật và bảng cổng ở mục 19.
+- (b) Dùng mức phí giả định ở bước 06.
+- (c) Chỉ làm giai đoạn A (S1 ETH spot, S2 PAXG spot, F1 ETH perp). Giai đoạn B chờ key và file.
+- (d) Đòn bẩy người dùng định dùng là **10×**. Cổng vẫn chấm ở 1×; báo cáo thêm 2×, 3× và **10×**.
+
+**Chi tiết cài đặt, chốt trước khi chạy:**
+- **Dev:** S1 và F1 từ 01/01/2020, S2 từ 01/01/2021, đến hết 27/11/2024 (nến D1 cuối mở ngày 27/11/2024). Không tải dữ liệu nào từ 28/11/2024 trở đi.
+- **Tín hiệu:** tính trên giá đóng D1 (UTC) của Binance.
+  - S1: lợi suất 28 ngày của ETHBTC spot, tức close(Chủ nhật) / close(Chủ nhật − 28 ngày) − 1.
+  - F1: tương tự, trên giá đóng D1 của ETHUSDT perp.
+  - S2: đỉnh và đáy là high và low của 55 (hoặc 20) nến D1 liền trước, không tính nến tín hiệu.
+- **Khớp lệnh:** giá mở của nến M1 lúc 00:01 UTC ngày sau tín hiệu, tải riêng từng phút cần dùng. Mua chịu +trượt giá, bán chịu −trượt giá, phí tính trên giá trị lệnh.
+- **Funding (F1 và đối chứng F1):** −vị thế (số coin có dấu) × markPrice × rate ở mỗi `fundingTime`. Bản ghi cũ thiếu markPrice thì dùng giá đóng D1 của ngày đó.
+- **Đòn bẩy và thanh lý (F1):**
+  - Notional = L × NAV, đặt lại ở mỗi lần mở lệnh hoặc đảo chiều. Số coin giữ nguyên giữa hai lần đó.
+  - Thanh lý (isolated, toàn bộ NAV làm ký quỹ) khi high/low D1 của **mark price** chạm giá vào × (1 ∓ (1/L − 0,5%)). Tỷ lệ ký quỹ duy trì 0,5% là giả định, **chưa xác minh**.
+  - Bị thanh lý thì NAV về 0 và luật dừng ở mức đòn bẩy đó.
+  - Dùng D1 thay cho mark M1 để đỡ phải tải hàng triệu nến. High/low của D1 bao trọn mọi giá M1 trong ngày, nên cách này không bỏ sót lần thanh lý nào.
+- **Hạn mức thanh khoản PAXG:** không áp dụng, vì kết quả tính theo %, không phụ thuộc quy mô vốn. Báo cáo khối lượng giao dịch của phút khớp lệnh để người dùng tự đánh giá.
+- **Đối chứng:**
+  - Tỷ trọng w = phơi nhiễm bình quân theo ngày của luật ở dev: tỷ lệ NAV nằm trong tài sản với spot, |notional|/NAV với F1, tối đa 1.
+  - Đối chứng mua (F1: long perp) với tỷ trọng w tại M1 00:01 của ngày dev đầu tiên, cùng chi phí và funding, phần còn lại là tiền mặt lãi 0%.
+- **Bốn đoạn:** chia dev thành 4 khoảng bằng nhau theo số ngày.
+- **Δ** = lợi suất NAV ngày của luật − lợi suất NAV ngày của đối chứng, định giá theo giá đóng D1.
+- **Thứ tự chạy:** đếm số vòng trước. Dưới 12 vòng thì in **thiếu mẫu** và không tính P&L.
+- Ở dev không tính p. Bootstrap chỉ dùng ở holdout.
+
+**Sửa sau review của Codex (trước khi chạy, chưa xem kết quả):**
+- **Cắt dữ liệu holdout:** mọi request (D1, mark, funding, M1) có thêm `endTime` trước 28/11/2024. Nếu không có nến M1 nào trong vòng 1 ngày sau 00:01 thì dừng.
+- **Định cỡ perp:** notional đúng bằng L × NAV, phí trừ vào ký quỹ. Spot vẫn mua bằng 100% NAV sau phí.
+- **Funding thiếu markPrice:** dùng giá đóng D1 gần nhất đã biết, tức của ngày trước.
+- **Ngày vào lệnh của F1:** thanh lý vẫn xét trên cả nến D1, kể cả phút 00:00–00:01 trước lúc khớp, nên hơi bảo thủ.
+- **Drawdown:** tính từ vốn ban đầu 1,0.
+- **Nhật ký:** mỗi lệnh ghi đủ 9 bước vào `reports/multimarket_<rule>_trades.csv`.
+
+### 19d. Kết quả dev giai đoạn A (28/11/2026, chạy đúng một lần; chi tiết ở `reports/multimarket_dev.md`)
+Không tải dữ liệu nào từ 28/11/2024 trở đi. **Holdout vẫn đóng.**
+
+| Luật | Số vòng | CAGR luật / đối chứng | Max DD luật / đối chứng | Δ trung bình/ngày | Kết luận |
+|---|---|---|---|---|---|
+| S1 ETH spot (ETHBTC 28 ngày) | 33 | 19,7% / 69,8% (w = 0,457) | 62,2% / 76,8% | −10,8 bp, dương 1/4 đoạn | **Trượt 3 cổng** |
+| S2 PAXG (Donchian 55/20) | 9 | — | — | — | **Thiếu mẫu** (< 12), dừng trước khi tính P&L |
+| F1 ETH perp long/short (28 ngày) | 51 | 89,2% / 76,1% (w = 0,960) | 69,7% / 99,5% | −64,6 bp, dương 1/4 đoạn | **Trượt 3 cổng** |
+
+**S1:**
+- Luật chỉ giữ ETH khoảng 46% thời gian. Phần lớn thời gian ngoài thị trường rơi vào lúc ETH tăng mạnh: năm 2021 luật lãi +69% trong khi đối chứng +330%.
+- Luật chỉ thắng rõ trong năm 2022: +2,2% so với −64,8% của đối chứng.
+
+**F1:**
+- **Nhánh short gần như không đóng góp gì:** 26 lệnh short, win 34,6%, tổng +0,25. So với 25 lệnh long, tổng +4,66. Điều này khớp với chẩn đoán từ BTC (J/K/L).
+- **Đối chứng đã đăng ký bị biến dạng:**
+  - Long perp giữ cố định số coin từ 2020 phải trả funding trên notional ngày càng lớn, nên ký quỹ bị bào mòn.
+  - Kết quả là đến 2022 đối chứng thành đòn bẩy cao: drawdown 99,5%, rồi +398% trong năm 2023.
+  - Mình không tìm thấy lỗi code; đây là hệ quả của cách đối chứng đã đăng ký. Cổng vẫn chấm theo đúng đăng ký.
+- **Chẩn đoán thêm, không dùng để chấm, chạy sau khi đã thấy kết quả:**
+  - So với đối chứng kiểu spot (giữ 0,96 ETH, không funding), F1 vẫn có Δ trung bình −1,6 bp/ngày, dương 1/4 đoạn.
+  - Kết luận "trượt" không phụ thuộc vào việc đối chứng bị biến dạng.
+- **Đòn bẩy (chỉ báo cáo; thanh lý tính với mark D1 và ký quỹ duy trì 0,5% giả định):**
+
+  | Đòn bẩy | Kết quả |
+  |---|---|
+  | 1× | Không bị thanh lý, NAV thấp nhất 0,894 |
+  | 2× | Không bị thanh lý, max DD 91% |
+  | 3× | **Bị thanh lý ngày 26/05/2021** |
+  | **10×** (mức người dùng định dùng) | **Bị thanh lý ngày 08/07/2020**, tức tháng thứ 7 của dev |
+
+**Kết luận:**
+- Theo quy tắc dừng đã đăng ký, cả ba luật giai đoạn A **dừng**, holdout không mở.
+- Bốn luật Bonferroni còn lại thuộc giai đoạn B (SPY, E1VFVN30, ES, NQ, GC) vẫn chờ dữ liệu.

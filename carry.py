@@ -29,7 +29,7 @@ def _ms(t):
 def klines(url, symbol, interval, start, end, step_ms):
     rows, t = [], _ms(start)
     while t < _ms(end):
-        b = [x for x in _get(f"{url}?symbol={symbol}&interval={interval}&startTime={t}&limit=1000") if x[0] < _ms(end)]
+        b = [x for x in _get(f"{url}?symbol={symbol}&interval={interval}&startTime={t}&endTime={_ms(end) - 1}&limit=1000") if x[0] < _ms(end)]
         if not b:
             break
         rows += b

@@ -63,13 +63,13 @@ def fetch_funding(symbol="BTCUSDT", start="2023-08-01", end=None):
     path = DATA / f"{symbol}_funding.csv"
     t, stop, rows = _ms(start), min(int(time.time() * 1000), _ms(end) if end else 1 << 62), []
     while t < stop:
-        batch = [b for b in _get(f"{API}/fundingRate?symbol={symbol}&startTime={t}&limit=1000") if b["fundingTime"] < stop]
+        batch = [b for b in _get(f"{API}/fundingRate?symbol={symbol}&startTime={t}&endTime={stop - 1}&limit=1000") if b["fundingTime"] < stop]
         if not batch:
             break
         rows += batch
         t = batch[-1]["fundingTime"] + 1
         time.sleep(0.1)
-    pd.DataFrame(rows)[["fundingTime", "fundingRate", "markPrice"]].drop_duplicates("fundingTime").to_csv(path, index=False)
+    pd.DataFrame(rows).reindex(columns=["fundingTime", "fundingRate", "markPrice"]).drop_duplicates("fundingTime").to_csv(path, index=False)
     return path
 
 
