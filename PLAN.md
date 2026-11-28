@@ -705,7 +705,71 @@ Người dùng chọn hướng này sau khi Donchian trượt ở dev. **Chạy 
   Dưới 6 lệnh thì ghi "chưa đủ dữ liệu". Với chỉ khoảng 7 lệnh mỗi năm, kể cả khi đạt thì đây vẫn chỉ là bằng chứng yếu.
 - **Không đặt lệnh thật.** Bot chỉ gửi tín hiệu. Muốn chạy bằng tiền thật thì phải có quyết định riêng của người dùng, và phải qua đủ ba cổng an toàn ở mục 13.
 
-## 17. Điều chưa xác minh
+## 17. Kế hoạch: có nên thử thêm các phương pháp phổ biến? (thảo luận 10, chưa chạy)
+Codex đủ 3/3 lượt, Gemini 1/3 lượt (lượt 2 và 3 bị lỗi mạng), Claude 3/3 lượt. Toàn văn ở `discussion_log_10_methods.md`.
+
+**Kết luận chung: chỉ đáng thử thêm MỘT cấu hình, sau đó dừng tìm kiếm dù kết quả ra sao.**
+- **Lý do:** đã thử 17 lần và đều trượt. Thử thêm nhiều phương pháp trên cùng dữ liệu BTC thì giá trị thấp, và dễ "tìm thấy" một kết quả đẹp chỉ nhờ may mắn.
+- **Giá trị chính của lần thử này:** trả lời câu hỏi của người dùng về hỗ trợ/kháng cự, signal có TP cố định và lý do rõ ràng, bằng bằng chứng thay vì bằng ý kiến.
+- **Chạy giấy Donchian vẫn giữ nguyên,** đánh giá đúng lịch vào ngày 28/11/2027.
+
+**Các phương án bị loại:**
+- Donchian chiều SHORT: ở J/K/L lệnh LONG tốt hơn SHORT. Gemini nhận định SHORT theo breakout trên crypto có kỳ vọng âm nặng (chưa có nguồn).
+- Bollinger khung H1: chi phí tính theo R quá cao ở khung H1, trong khi các lần thử trước (ORB, đánh ngược cú sốc H2) đều cho lợi nhuận gộp gần 0.
+- Xác nhận trên ETH/SOL: hai đồng này tương quan cao với BTC (con số cụ thể chưa xác minh). Tối đa chỉ dùng để báo cáo phụ, không dùng làm ngưỡng chấm.
+
+**Cấu hình đề xuất: fade đỉnh/đáy ngày trước trên H4, BTCUSDT perp.**
+- **Mốc giá:** H, L, C là đỉnh, đáy, giá đóng của ngày UTC liền trước, tính theo giờ **mở** của nến H4. PP = (H + L + C)/3.
+- **LONG:** đáy nến H4 xuyên xuống dưới L, và nến đóng trong khoảng (L; PP).
+- **SHORT:** đỉnh nến H4 xuyên lên trên H, và nến đóng trong khoảng (PP; H).
+- Bỏ qua nến xuyên cả hai biên.
+- **Entry:** giá mở M1 kế tiếp, nếu giá vẫn còn trong khoảng tương ứng.
+- **SL:** L − ATR với lệnh LONG, H + ATR với lệnh SHORT. ATR là Wilder(14) khung H4 tại thời điểm có tín hiệu.
+- **TP:** cố định tại PP.
+- **Quản lý lệnh:** tối đa một vị thế. Nếu SL và TP chạm cùng một phút thì tính là SL. Có tính phí, trượt giá và funding.
+- **Không nhìn trước dữ liệu:** H, L, C đã biết từ 00:00 UTC; entry nằm sau thời điểm nến đóng (Claude kiểm tra bằng cách đọc định nghĩa).
+- **Mỗi signal ghi rõ:** lý do (H, L, PP, ATR, giá đóng của nến), Entry, SL, TP và R:R dự kiến.
+
+**Ngưỡng ở tập phát triển** (một lượt chạy BTC, 5 cửa sổ cũ). Cần đạt tất cả:
+- ≥ 200 lệnh.
+- Kỳ vọng ròng ≥ +0,10R/lệnh.
+- Dương ở ≥ 4/5 cửa sổ.
+- Vẫn dương khi nhân đôi phí và trượt giá.
+
+Báo cáo thêm, không dùng để chấm: chi phí quy ra R, phân bố R:R dự kiến (|TP − Entry| / |Entry − SL|), kỳ vọng theo 3 nhóm R:R, winrate.
+
+**Holdout BTC [28/11/2025, 28/11/2026):** chỉ chạy đúng một lần, khi tập phát triển đạt và dự kiến đủ mẫu. Cần đạt tất cả:
+- ≥ 60 lệnh.
+- Kỳ vọng ròng ≥ +0,10R/lệnh.
+- Drawdown ≤ 15R.
+- Cận dưới một phía 95% của kỳ vọng > 0 (stationary bootstrap theo ngày UTC, khối trung bình 7 ngày).
+
+**Hai câu hỏi người dùng phải trả lời trước khi đăng ký chính thức:**
+- (a) Có lấy kỳ vọng mỗi lệnh làm thước đo chính (winrate chỉ báo cáo) không, hay muốn thêm một mức winrate tối thiểu?
+- **Người dùng đã trả lời (a), 28/11/2026:** lấy kỳ vọng mỗi lệnh làm thước đo chính, winrate chỉ báo cáo, không đặt sàn winrate.
+- (b) TP cố định có bắt buộc không? Lưu ý: bằng chứng từ Donchian cho thấy chính việc thoát lệnh theo kiểu dời stop mới tạo ra lợi thế.
+
+**Quy tắc dừng cả chương trình:**
+- Dừng nếu tập phát triển trượt, nếu dự kiến thiếu mẫu, hoặc ngay sau khi đã chạy holdout.
+- Nếu ứng viên đạt, chỉ chuyển sang chạy giấy.
+- Chỉ mở vòng nghiên cứu mới khi có giả thuyết mới **và** dữ liệu mới để xác nhận.
+
+**Kết quả dev, lần thử #18** (28/11/2026, đã được duyệt, chạy đúng một lần; chi tiết ở `reports/pdfade_dev.md`):
+- **Số lệnh:** 1.906 tín hiệu, sau khi áp quy tắc một vị thế còn 1.210 lệnh.
+- **Kết quả:**
+  - **Winrate 64,4%, nhưng kỳ vọng −0,056R/lệnh.**
+  - Khi nhân đôi chi phí: −0,128R.
+  - Profit factor 0,83, drawdown 69,7R.
+  - Dương ở **1/5** cửa sổ.
+- **Nguyên nhân:**
+  - Lệnh thắng trung bình +0,43R, lệnh thua trung bình −0,93R.
+  - R:R dự kiến (trung vị) chỉ 0,49, vì TP tại PP nằm gần giá vào.
+  - Chi phí không phải nguyên nhân chính: chỉ 0,066R ở trung vị.
+  - Nhóm R:R thấp có winrate 73,8% nhưng kỳ vọng vẫn âm (−0,038R).
+- **Trượt 3 ngưỡng.** Theo quy tắc dừng đã đăng ký: **dừng tìm kiếm**, holdout vẫn đóng. Chạy giấy Donchian vẫn tiếp tục.
+- **Bài học:** đây là minh họa rõ nhất cho việc winrate cao không đồng nghĩa với có lãi.
+
+## 18. Điều chưa xác minh
 - Tần suất tín hiệu thực tế.
 - Độ phủ dữ liệu lịch sử BTCUSDT perpetual trên Binance.
 - Mức phí, độ trễ và trượt giá thực tế.

@@ -1,7 +1,7 @@
 # bot-trade
 
 Research on rule-based BTC signals with strict, pre-registered backtests.
-**Status: 17 hypotheses tested, none passed. bot.py is a dry-run demo (prints a Telegram message, sends only with --send).** Details and every result: [PLAN.md](PLAN.md).
+**Status: 18 hypotheses tested, none passed; search stopped (PLAN.md section 17). bot.py is a dry-run demo (prints a Telegram message, sends only with --send).** Details and every result: [PLAN.md](PLAN.md).
 
 Not financial advice. This is research code: simulations of past data, no live orders.
 
@@ -39,6 +39,7 @@ holdout [2025-11-28, 2026-11-28) → only then paper trading. The holdout is sti
 | 15 | ORB on BTC (NYSE session) | gross 0.00R, net -0.34R |
 | 16 | Vol targeting BTC spot | CAGR +1.7 pp, Sharpe +0.07 vs static, DD only -5% (gate -25%) |
 | 17 | Donchian 20/10 BTC spot (handbook W02) | +1.14R/trade, DD 42% vs 77%, Calmar +0.17 (gate +0.25), 5 trades in one window (gate 6) |
+| 18 | H4 fade of prior-day high/low, TP at pivot | win rate 64.4% but -0.056R/trade, 1/5 windows; search stopped |
 
 ## Run
 

@@ -226,7 +226,35 @@ def test_donchian_status():
     assert st["pos"] is not None and st["pos"]["entry"] == mi[31 * 1440 + 1] and st["pos"]["stop"] >= tr.iloc[-1].stop
 
 
+def test_pdfade():
+    """Prior-day levels, LONG trigger, entry at the next M1 open, SL = L - ATR, TP = PP; no look-ahead into the signal day."""
+    from pdfade import signals, trades
+    from core import FEE, SLIP
+    mi = pd.date_range("2024-01-01", periods=20 * 1440, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0}, index=mi)
+    for k in range(20):
+        m1.loc[mi[k * 1440 + 100], "high"], m1.loc[mi[k * 1440 + 200], "low"] = 101.0, 99.0   # each day: H 101, L 99, C 100
+    d = mi[18 * 1440]                                                                        # day 18, bar 00:00-04:00
+    m1.loc[d + pd.Timedelta(minutes=30), "low"] = 98.0                                       # pierces L = 99
+    m1.loc[d + pd.Timedelta(minutes=239), "close"] = 99.5                                    # closes inside (L, PP=100)
+    hold = (mi >= d + pd.Timedelta(hours=4)) & (mi < d + pd.Timedelta(hours=5))
+    m1.loc[hold, ["open", "high", "low", "close"]] = 99.6                                    # stays inside (L, PP) after the signal
+    m1.loc[d + pd.Timedelta(hours=4), "open"] = 99.5                                         # entry minute still inside
+    m1.loc[d + pd.Timedelta(hours=5), "high"] = 100.5                                        # TP at PP hit
+    sig = signals(m1)
+    r = sig.loc[d]
+    assert r.side == 1 and abs(r.PP - 100.0) < 1e-12 and r.L == 99.0
+    f = pd.DataFrame({"rate": [], "mark": []}, index=pd.DatetimeIndex([], tz="UTC"))
+    t = trades(m1, sig, f, d, d + pd.Timedelta(days=1)).iloc[0]
+    fill = 99.5 * (1 + SLIP); risk = fill - (99.0 - r.ATR); x = 100.0 * (1 - SLIP)
+    assert t.how == "tp" and t.exit == d + pd.Timedelta(hours=5, minutes=1)
+    assert abs(t.R - (x - fill - FEE * (fill + x)) / risk) < 1e-9
+    m2 = m1.copy(); m2.loc[m2.index >= d + pd.Timedelta(hours=4), ["high", "low"]] *= [1.5, 0.5]  # changes after the signal bar's close
+    assert signals(m2).loc[d].side == 1 and abs(signals(m2).loc[d].ATR - r.ATR) < 1e-12
+
+
 if __name__ == "__main__":
+    test_pdfade()
     test_donchian_status()
     test_donchian()
     test_voltarget()
