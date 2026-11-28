@@ -210,7 +210,24 @@ def test_donchian():
     assert t.exit == day(40, 601) and abs(t.exit_px - t.S0 * (1 - SLIP)) < 1e-9
 
 
+def test_donchian_status():
+    """Paper state comes from simulate(): open position with today's raised stop, or a pending entry after a breakout close."""
+    from donchian import status, simulate
+    mi = pd.date_range("2024-01-01", periods=36 * 1440, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0}, index=mi)
+    for k in range(30):
+        m1.loc[mi[k * 1440 + 10], "high"], m1.loc[mi[k * 1440 + 20], "low"] = 101.0, 99.0
+    m1.loc[mi[30 * 1440 + 1439], ["high", "close"]] = [110.0, 110.0]   # breakout close on day 30
+    st = status(m1, mi[0], mi[31 * 1440] + pd.Timedelta(hours=5))     # day 31, 05:00: day 30 closed
+    assert st["pending"] and st["pos"] is None
+    m1.loc[mi >= mi[31 * 1440], ["open", "high", "low", "close"]] = 110.0
+    st = status(m1, mi[0], mi[35 * 1440] + pd.Timedelta(hours=5))
+    tr, _ = simulate(m1[m1.index < mi[35 * 1440]], mi[0], mi[35 * 1440])
+    assert st["pos"] is not None and st["pos"]["entry"] == mi[31 * 1440 + 1] and st["pos"]["stop"] >= tr.iloc[-1].stop
+
+
 if __name__ == "__main__":
+    test_donchian_status()
     test_donchian()
     test_voltarget()
     test_orb_calendar_and_dst()

@@ -49,6 +49,7 @@ python test_core.py          # all tests, offline, synthetic data
 python data.py               # fetch/refresh H1 klines; see data.py for 1m/funding
 python data.py manifest      # SHA-256 of every data file -> reports/data_manifest.md
 python voltarget.py          # any research script writes its report to reports/
+python bot.py donchian       # paper trading (PLAN.md section 16): prints the Telegram message, appends paper/journal.md
 ```
 
 Costs are assumptions (`core.FEE`, `core.SLIP`, `carry.py`, `voltarget.py`): set them to your

@@ -7,6 +7,7 @@ from pathlib import Path
 import pandas as pd
 
 API = "https://fapi.binance.com/fapi/v1"
+SPOT_API = "https://api.binance.com/api/v3"  # spot klines: max limit 1000
 COLS = ["open_time", "open", "high", "low", "close", "volume", "close_time",
         "quote_volume", "trades", "taker_buy_base", "taker_buy_quote", "ignore"]
 DATA = Path(__file__).parent / "data"
@@ -28,10 +29,10 @@ def _get(url):
             time.sleep(2 ** attempt)
 
 
-def fetch(symbol="BTCUSDT", interval="1h", start="2023-07-01", end=None, keep=None):
+def fetch(symbol="BTCUSDT", interval="1h", start="2023-07-01", end=None, keep=None, api=API, limit=1500, prefix=""):
     """Add closed bars to data/<symbol>_<interval>.csv: backfills before the cached range and appends after it. end: exclusive UTC date."""
     DATA.mkdir(exist_ok=True)
-    path = DATA / f"{symbol}_{interval}.csv"
+    path = DATA / f"{prefix}{symbol}_{interval}.csv"  # prefix keeps spot files apart from perp ones
     step = STEP_MS[interval]
     old = pd.read_csv(path) if path.exists() else None
     stop = min(int(time.time() * 1000), _ms(end) if end else 1 << 62)
@@ -42,7 +43,7 @@ def fetch(symbol="BTCUSDT", interval="1h", start="2023-07-01", end=None, keep=No
     rows = []
     for t, until in ranges:
         while t < until:
-            batch = [b for b in _get(f"{API}/klines?symbol={symbol}&interval={interval}&startTime={t}&limit=1500")
+            batch = [b for b in _get(f"{api}/klines?symbol={symbol}&interval={interval}&startTime={t}&limit={limit}")
                      if b[6] < until]  # closed bars, before range end
             if not batch:
                 break
@@ -80,8 +81,8 @@ def load_funding_mark(symbol="BTCUSDT"):
                         index=pd.to_datetime(f.fundingTime, unit="ms", utc=True))
 
 
-def load(symbol="BTCUSDT", interval="1h"):
-    df = pd.read_csv(DATA / f"{symbol}_{interval}.csv")
+def load(symbol="BTCUSDT", interval="1h", prefix=""):
+    df = pd.read_csv(DATA / f"{prefix}{symbol}_{interval}.csv")
     df.index = pd.to_datetime(df.open_time, unit="ms", utc=True)
     return df.drop(columns=[c for c in ("open_time", "close_time", "quote_volume", "trades", "taker_buy_quote") if c in df]).astype(float)
 

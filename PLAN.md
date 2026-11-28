@@ -690,7 +690,22 @@ Thảo luận giữa Codex (đủ 3/3 lượt) và Claude (đủ 3/3 lượt). G
   - 5 lệnh giữ qua những ngày thiếu dữ liệu (đã gắn cờ) đóng góp +2,775.
   - Kết quả này khớp với chẩn đoán trước đó rằng để lệnh thắng chạy dài là quan trọng. Nhưng vì phụ thuộc vào vài lệnh lớn nên kết quả mong manh.
 
-## 16. Điều chưa xác minh
+## 16. Chạy giấy Donchian 20/10 trên dữ liệu forward (đăng ký trước ngày 28/11/2026, trước khi có tín hiệu nào)
+Người dùng chọn hướng này sau khi Donchian trượt ở dev. **Chạy giấy không xác nhận được rằng chiến lược có lợi thế**; nó chỉ trả lời câu hỏi: trên dữ liệu mới, kết quả có đi theo đúng hướng của dev hay không.
+
+- **Quy tắc:** đúng y như mục 15, dùng **cùng hàm `donchian.simulate`** với backtest, không chỉnh sửa gì.
+- **Thời gian:** bắt đầu bằng tiền mặt từ ngày **28/11/2026 00:00 UTC**. Tín hiệu đầu tiên có thể xuất hiện khi nến D1 ngày 28/11 đóng. Ngày đánh giá được chốt là **28/11/2027 00:00 UTC**.
+- **Dữ liệu:** M1 BTCUSDT spot, tải tăng dần qua REST. Mỗi lần bot chạy, nội dung tin nhắn được ghi thêm vào `paper/journal.md` cùng thời điểm chạy, để chứng minh tín hiệu được ghi lại trước khi lệnh giả lập được khớp.
+- **Tiêu chí lúc đánh giá:** giống ngưỡng holdout ở mục 15. Cần đạt tất cả:
+  - ≥ 6 lệnh đóng.
+  - CAGR ròng > 0.
+  - Calmar cao hơn mua và giữ BTC ít nhất 0,25.
+  - Drawdown ≤ 75% của mua và giữ.
+
+  Dưới 6 lệnh thì ghi "chưa đủ dữ liệu". Với chỉ khoảng 7 lệnh mỗi năm, kể cả khi đạt thì đây vẫn chỉ là bằng chứng yếu.
+- **Không đặt lệnh thật.** Bot chỉ gửi tín hiệu. Muốn chạy bằng tiền thật thì phải có quyết định riêng của người dùng, và phải qua đủ ba cổng an toàn ở mục 13.
+
+## 17. Điều chưa xác minh
 - Tần suất tín hiệu thực tế.
 - Độ phủ dữ liệu lịch sử BTCUSDT perpetual trên Binance.
 - Mức phí, độ trễ và trượt giá thực tế.

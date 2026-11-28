@@ -69,9 +69,31 @@ def simulate(m1, start, end):
         px = d1.close.at[last] * (1 - SLIP)
         cash = qty * px * (1 - FEE)
         trades.append({"entry": entry_t, "exit": last + D, "E": E, "S0": S0, "exit_px": px, "pnl": cash - trades_cash_in,
-                       "R": (px - E) / (E - S0) - FEE * (E + px) / (E - S0), "forced": True})
+                       "R": (px - E) / (E - S0) - FEE * (E + px) / (E - S0), "forced": True, "stop": stop})
     nav = pd.concat([pd.Series([1.0], index=[days[0]]), pd.Series(nav)])
     return pd.DataFrame(trades), nav
+
+
+def status(m1, start, now):
+    """Paper-trading state at `now`, from the same simulate() as the backtest. Days count once closed (end = today 00:00 UTC).
+    Returns dict: trades (closed), nav, bench, open position (entry, E, stop for today), pending entry for today, breakout level."""
+    end = now.normalize()
+    d1 = daily(m1[m1.index < end])
+    if not ((d1.index >= start) & (d1.index < end)).any():
+        return {"started": False, "end": end}
+    tr, nav = simulate(m1[m1.index < end], start, end)
+    bench = buy_hold(m1[m1.index < end], start, end)
+    lo10, last = d1.low.rolling(10).min(), d1.index[-1]
+    pos = None
+    if len(tr) and tr.iloc[-1].get("forced") == True:  # noqa: E712 (object column: True or NaN)
+        t = tr.iloc[-1]
+        stop = max(t.stop, lo10.at[last]) if last >= t.entry.normalize() else t.stop  # raised at today's 00:00
+        pos = {"entry": t.entry, "E": t.E, "stop": stop, "mark": d1.close.at[last]}
+        tr = tr.iloc[:-1]
+    hi20 = d1.high.shift().rolling(20).max().at[last]
+    pending = pos is None and d1.close.at[last] > hi20
+    return {"started": True, "end": end, "trades": tr, "nav": nav, "bench": bench, "pos": pos, "pending": pending,
+            "last_close": d1.close.at[last], "hi20_next": d1.high.iloc[-20:].max(), "last_day": last}
 
 
 def buy_hold(m1, start, end):
