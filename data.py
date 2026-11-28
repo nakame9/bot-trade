@@ -1,0 +1,101 @@
+"""Download + cache Binance USDT-M perpetual klines and funding history (public REST, no key); data-quality check."""
+import json
+import time
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+
+API = "https://fapi.binance.com/fapi/v1"
+COLS = ["open_time", "open", "high", "low", "close", "volume", "close_time",
+        "quote_volume", "trades", "taker_buy_base", "taker_buy_quote", "ignore"]
+DATA = Path(__file__).parent / "data"
+STEP_MS = {"1m": 60_000, "1h": 3_600_000}
+
+
+def _ms(ts):
+    return int(pd.Timestamp(ts, tz="UTC").timestamp() * 1000)
+
+
+def _get(url):
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                return json.load(r)
+        except OSError:
+            if attempt == 4:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def fetch(symbol="BTCUSDT", interval="1h", start="2023-07-01", end=None, keep=None):
+    """Append closed bars to data/<symbol>_<interval>.csv (incremental, resumable). end: exclusive UTC date."""
+    DATA.mkdir(exist_ok=True)
+    path = DATA / f"{symbol}_{interval}.csv"
+    step = STEP_MS[interval]
+    old = pd.read_csv(path) if path.exists() else None
+    t = int(old.open_time.iloc[-1]) + step if old is not None else _ms(start)
+    stop = min(int(time.time() * 1000), _ms(end) if end else 1 << 62)
+    rows = []
+    while t < stop:
+        batch = [b for b in _get(f"{API}/klines?symbol={symbol}&interval={interval}&startTime={t}&limit=1500")
+                 if b[6] < stop]  # closed bars, before end
+        if not batch:
+            break
+        rows += batch
+        t = batch[-1][0] + step
+        time.sleep(0.1)
+    new = pd.DataFrame(rows, columns=COLS).drop(columns="ignore")
+    if keep:
+        new = new[keep]
+    df = new if old is None else pd.concat([old, new])
+    df.drop_duplicates("open_time").sort_values("open_time").to_csv(path, index=False)
+    return path
+
+
+def fetch_funding(symbol="BTCUSDT", start="2023-08-01", end=None):
+    DATA.mkdir(exist_ok=True)
+    path = DATA / f"{symbol}_funding.csv"
+    t, stop, rows = _ms(start), min(int(time.time() * 1000), _ms(end) if end else 1 << 62), []
+    while t < stop:
+        batch = [b for b in _get(f"{API}/fundingRate?symbol={symbol}&startTime={t}&limit=1000") if b["fundingTime"] < stop]
+        if not batch:
+            break
+        rows += batch
+        t = batch[-1]["fundingTime"] + 1
+        time.sleep(0.1)
+    pd.DataFrame(rows)[["fundingTime", "fundingRate"]].drop_duplicates("fundingTime").to_csv(path, index=False)
+    return path
+
+
+def load(symbol="BTCUSDT", interval="1h"):
+    df = pd.read_csv(DATA / f"{symbol}_{interval}.csv")
+    df.index = pd.to_datetime(df.open_time, unit="ms", utc=True)
+    return df.drop(columns=[c for c in ("open_time", "close_time", "quote_volume", "trades", "taker_buy_quote") if c in df]).astype(float)
+
+
+def load_funding(symbol="BTCUSDT"):
+    f = pd.read_csv(DATA / f"{symbol}_funding.csv")
+    return pd.Series(f.fundingRate.astype(float).values, index=pd.to_datetime(f.fundingTime, unit="ms", utc=True))
+
+
+def quality(df, freq="1h"):
+    """Duplicates, missing bars, invalid OHLCV."""
+    idx = df.index
+    full = pd.date_range(idx[0], idx[-1], freq=freq)
+    step = idx.to_series().diff()
+    gaps = step[step > pd.Timedelta(freq)]
+    bad = ((df.high < df[["open", "close"]].max(axis=1)) | (df.low > df[["open", "close"]].min(axis=1))
+           | (df.low <= 0) | df.isna().any(axis=1))
+    if "volume" in df:
+        bad |= (df.volume < 0) | (df.taker_buy_base > df.volume)
+    return {
+        "first": idx[0], "last": idx[-1], "bars": len(df), "expected": len(full),
+        "duplicates": int(idx.duplicated().sum()), "missing": len(full.difference(idx)),
+        "gaps": [(str(t - d), str(d)) for t, d in gaps.items()][:20], "invalid_ohlcv": int(bad.sum()),
+    }
+
+
+if __name__ == "__main__":
+    print(fetch())
+    print(quality(load()))
