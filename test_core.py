@@ -138,7 +138,7 @@ def test_daily():
     bot.daily(con, utc("2026-12-01 09:30"))
     bot.daily(con, utc("2026-12-01 10:29"))
     bot.daily(con, utc("2026-12-01 10:30"))  # after the hour: nothing (already sent anyway)
-    assert sent == ["⏰ 09:30 · 🟢 LONG BTCUSDT · 7/10\nEntry 100 · SL 99 · TP 102\nLý do: D1 tăng\n"
+    assert sent == ["⏰ 09:30 · 🟢 LONG BTCUSDT · 7/10\nEntry limit 100 (60 phút) · SL 99 · TP 102\nLý do: D1 tăng\n"
                     "📈 Chuỗi: chưa có lệnh đóng\n⚠️ Đây không phải lời khuyên đầu tư"], sent
     assert con.execute("select sent_at from daily").fetchone()[0]  # stamped: Telegram said ok
     mi = pd.date_range(utc("2026-12-01 09:31"), periods=30, freq="1min", tz="UTC")
@@ -148,7 +148,9 @@ def test_daily():
     bot.m1_range = lambda a, b: asked.append((a, b)) or m1[(m1.index >= a) & (m1.index < b)]
     bot.track(con, utc("2026-12-01 10:01"), "daily")
     assert asked[0][0] == utc("2026-12-01 09:31")  # read from the entry minute, not "the last n minutes"
-    assert sent[1].startswith("✅ 09:30 01/12 LONG: TP · +1.8") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +1.8" in sent[1], sent[1]
+    # limit filled in the 09:31 minute (low 99.5 < 100); TP 102 at 09:41; maker in and out: 2 - 0.0002*(100+102)
+    assert con.execute("select entry_at from daily").fetchone()[0] == str(utc("2026-12-01 09:31"))
+    assert sent[1].startswith("✅ 09:30 01/12 LONG: TP · +1.96R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +1.96R" in sent[1], sent[1]
     bot.daily(con, utc("2026-12-03 11:00"))  # 2 Dec never ran, 3 Dec ran after the window
     assert len(sent) == 2 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
 
@@ -171,7 +173,27 @@ def test_daily_close_2330():
         bot.track(con, utc(day + " 23:45"), "daily")
     rows = con.execute("select exit_reason, exit_time from daily order by id").fetchall()
     assert rows[0][0] == "TP" and rows[1][0] == "hết giờ" and rows[1][1] == str(utc("2026-12-02 23:30")), rows
-    assert sent[1].startswith("⏹ 09:30 02/12 LONG: đóng 23:30 · +0.26R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +2.1" in sent[1], sent
+    assert sent[1].startswith("⏹ 09:30 02/12 LONG: đóng 23:30 · +0.31R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +2.27R" in sent[1], sent
+
+
+def test_daily_limit_expires():
+    """A limit that price never trades through in 60 minutes expires: no trade, a short notice, nothing in the streak.
+    A touch exactly at the limit is not a fill (strictly through only)."""
+    import bot
+    bot.DB, sent = ":memory:", []
+    bot.send = lambda t: sent.append(t) or True
+    con = bot.db()
+    utc = lambda vn: pd.Timestamp(vn, tz="UTC") - bot.VN
+    con.execute("""insert into daily (day, time, side, score, entry, sl, tp, risk, status, version)
+                   values ('2026-12-01',?,1,7,100,99,102,1,'pending',?)""", (str(utc("2026-12-01 09:30")), bot.DAILY_VERSION))
+    mi = pd.date_range(utc("2026-12-01 09:31"), periods=120, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 101.0, "high": 101.5, "low": 100.0, "close": 101.0}, index=mi)  # low touches 100, never below
+    bot.m1_range = lambda a, b: m1[(m1.index >= a) & (m1.index < b)]
+    bot.track(con, utc("2026-12-01 10:00"), "daily")
+    assert not sent and con.execute("select status from daily").fetchone()[0] == "pending"  # still inside the 60 min
+    bot.track(con, utc("2026-12-01 10:31"), "daily")
+    assert con.execute("select status from daily").fetchone()[0] == "expired" and sent[0].startswith("⌛ 09:30 01/12"), sent
+    assert bot.streak_text(con) == "📈 Chuỗi: chưa có lệnh đóng"
 
 
 def test_track_after_outage():
@@ -223,6 +245,7 @@ if __name__ == "__main__":
     test_streaks()
     test_daily()
     test_daily_close_2330()
+    test_daily_limit_expires()
     test_track_after_outage()
     test_collect_checksum()
     print("ok")

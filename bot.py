@@ -24,8 +24,12 @@ SYMBOL = "BTCUSDT"
 TFS = {"1h": 24 * 60, "4h": 72 * 60}  # timeframe -> max hold (minutes), same as backtest.py
 DAILY_AT = "09:30"  # VN time of the automatic daily signal; sent within the following hour
 DAILY_CLOSE = "23:30"  # VN time: an open daily trade is closed here (P&L only, not a win or a loss)
-# Daily signal: the best of 8 (timeframe x TP) on dev, reports/daily_choice_dev.md; still negative there (-0.046R/day)
-DAILY_TF, DAILY_TP_R, DAILY_VERSION = "4h", 1.5, "daily-h4-1.5R-v1"
+# Daily signal = best backtest found (look #28, reports/look28_dev.md): H4 score side, TP 1.5R, limit entry at the price
+# when sent, valid 60 min, filled only when price trades through it; still negative on dev (-0.021R/day)
+DAILY_TF, DAILY_TP_R, DAILY_VERSION = "4h", 1.5, "daily-h4-1.5R-limit-v1"
+DAILY_2330 = {"daily-h4-1.5R-v1", DAILY_VERSION}  # versions closed at DAILY_CLOSE
+LIMIT_LIFE = pd.Timedelta(minutes=60)
+MAKER = 0.0002  # assumed Binance USDⓈ-M VIP0 maker fee (taker = core.FEE)
 CALL_VERSION = {"1h": "call10-v1", "4h": "call10-h4-v1"}  # /btc 1h, /btc 4h
 SIG_VERSION = "conf6-v1"  # rule versions stored with every trade
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signals.db")
@@ -77,6 +81,20 @@ def r_net(side, entry, px, risk, entry_slipped=False):
     e = entry if entry_slipped else entry * (1 + side * core.SLIP)
     x = px * (1 - side * core.SLIP)
     return (side * (x - e) - core.FEE * (e + x)) / risk
+
+
+def r_net_limit(side, entry, px, risk, reason):
+    """Net R of a limit-entry trade (look #28 costs): maker on the entry; maker on a TP exit; taker + slippage on an
+    SL or time exit."""
+    tp = reason == "TP"
+    x = px if tp else px * (1 - side * core.SLIP)
+    return (side * (x - entry) - MAKER * entry - (MAKER if tp else core.FEE) * x) / risk
+
+
+def fill_time(m1, side, price):
+    """First closed M1 bar that trades strictly through a limit at `price` (long: low < price), or None."""
+    hit = m1.low < price if side == 1 else m1.high > price
+    return m1.index[hit.argmax()] if hit.any() else None
 
 
 def send(text):
@@ -239,15 +257,18 @@ def funding_now():
     return pd.Series([float(x["fundingRate"]) for x in f], index=pd.to_datetime([x["fundingTime"] for x in f], unit="ms", utc=True))
 
 
-def exit_check(m1, side, sl, tp, deadline):
+def exit_check(m1, side, sl, tp, deadline, fill_minute=None):
     """First exit in closed M1 bars before `deadline`: SL wins a minute that hits both, gaps through SL fill at the open
     (as core.outcomes); time exit at the close of the last minute before the deadline once that minute is in.
+    fill_minute: a limit fill's minute, where only SL counts, at the SL price (look #28).
     Returns (time, price, why) or None if still open."""
     # ponytail: mirrors core.outcomes' exit rule for one trade; keep both in step (test_exit_check checks they agree)
     m1 = m1[m1.index < deadline]
     for t, b in m1.iterrows():
         if (b.low <= sl) if side == 1 else (b.high >= sl):
-            return t, (min(sl, b.open) if side == 1 else max(sl, b.open)), "SL"
+            return t, (sl if t == fill_minute else min(sl, b.open) if side == 1 else max(sl, b.open)), "SL"
+        if t == fill_minute:
+            continue
         if (b.high >= tp) if side == 1 else (b.low <= tp):
             return t, tp, "TP"
     if len(m1) and m1.index[-1] == deadline - M:  # ponytail: a missing minute inside the window is skipped, not waited for
@@ -255,12 +276,12 @@ def exit_check(m1, side, sl, tp, deadline):
     return None
 
 
-LIFE = {"source": "text", "version": "text", "sent_at": "text", "exit_reason": "text", "R_net": "real"}
+LIFE = {"source": "text", "version": "text", "sent_at": "text", "exit_reason": "text", "R_net": "real", "entry_at": "text"}
 
 
 def migrate(con):
     """Add the lifecycle columns to tables created by older versions (the state on bot-state predates them)."""
-    for table in ("sig", "daily"):
+    for table in ("sig", "daily", "btc"):
         have = {r[1] for r in con.execute(f"pragma table_info({table})")}
         for col, typ in LIFE.items():
             if have and col not in have:
@@ -297,33 +318,59 @@ def daily(con, now):
         return
     out, c = make_call(now, DAILY_TF, DAILY_TP_R)
     cur = con.execute("""insert into daily (day, time, side, score, entry, sl, tp, risk, status, version, source)
-                         values (?,?,?,?,?,?,?,?,'open',?,?)""",
+                         values (?,?,?,?,?,?,?,?,'pending',?,?)""",
                       (day, str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], DAILY_VERSION, src()))
     con.commit()
-    send_logged(con, "daily", cur.lastrowid, "\n".join([f"⏰ {DAILY_AT} · " + out[0], *out[1:-1], streak_text(con), out[-1]]))
+    entry = f"Entry limit {fmt(c['entry'])} ({int(LIMIT_LIFE / pd.Timedelta(minutes=1))} phút) · SL {fmt(c['sl'])} · TP {fmt(c['tp'])}"
+    send_logged(con, "daily", cur.lastrowid, "\n".join([f"⏰ {DAILY_AT} · " + out[0], entry, *out[2:-1], streak_text(con), out[-1]]))
+
+
+def fill_pending(con, now, row):
+    """A pending daily limit: filled -> 'open' with entry_at; expired after LIMIT_LIFE -> 'expired' (no trade, not in
+    the streak or the P&L). Returns the fill minute or None."""
+    start = pd.Timestamp(row["time"]).floor("min") + M
+    end = start + LIMIT_LIFE
+    t = fill_time(m1_range(start, min(now.floor("min"), end)), row["side"], row["entry"])
+    if t is not None:
+        con.execute("update daily set status='open', entry_at=? where id=?", (str(t), row["id"]))
+        con.commit()
+        return t
+    if now.floor("min") >= end:
+        con.execute("update daily set status='expired' where id=?", (row["id"],))
+        con.commit()
+        send(f"⌛ {DAILY_AT} {row['day'][8:]}/{row['day'][5:7]}: lệnh limit {fmt(row['entry'])} không khớp, hôm nay không có lệnh")
+    return None
 
 
 def track(con, now, table):
     """Close open trades of `table` at TP/SL/time exit on closed M1 bars read from the trade's own entry minute.
     Sends the result for sig and daily; /btc journal trades (btc) close silently."""
-    for row in con.execute(f"select * from {table} where status='open'").fetchall():
+    for row in con.execute(f"select * from {table} where status in ('open', 'pending')").fetchall():
+        limit = table == "daily" and row["version"] == DAILY_VERSION
+        fill = None
+        if limit:  # limit entry: wait for the fill, track from the fill minute
+            fill = pd.Timestamp(row["entry_at"]) if row["entry_at"] else fill_pending(con, now, row)
+            if fill is None:
+                continue
         if table == "sig":
             start = pd.Timestamp(row["bar"]) + pd.Timedelta(row["tf"]) + M
             deadline = start + pd.Timedelta(minutes=TFS[row["tf"]])
-        else:  # entry at the live price when sent: track from the next full minute
-            start = pd.Timestamp(row["time"]).floor("min") + M
-            if table == "daily" and row["version"] == DAILY_VERSION:  # closed at DAILY_CLOSE VN on its own day
+        else:  # entry at the live price when sent: track from the next full minute (limit: from the fill minute)
+            start = fill if fill is not None else pd.Timestamp(row["time"]).floor("min") + M
+            if table == "daily" and row["version"] in DAILY_2330:  # closed at DAILY_CLOSE VN on its own day
                 deadline = pd.Timestamp(row["day"], tz="UTC") + pd.Timedelta(DAILY_CLOSE + ":00") - VN
             else:  # /btc journal: 24 h for 1h calls, 72 h for 4h calls (and older daily rows: 24 h)
                 deadline = start + pd.Timedelta(hours=72 if row["version"] == CALL_VERSION["4h"] else 24)
         if now < start + M:
             continue
-        hit = exit_check(m1_range(start, min(now.floor("min"), deadline)), row["side"], row["sl"], row["tp"], deadline)
+        hit = exit_check(m1_range(start, min(now.floor("min"), deadline)), row["side"], row["sl"], row["tp"], deadline,
+                         fill_minute=fill)
         if not hit:
             continue
         t, px, reason = hit
         R = row["side"] * (px - row["entry"]) / row["risk"]
-        Rn = r_net(row["side"], row["entry"], px, row["risk"], entry_slipped=table == "sig")
+        Rn = (r_net_limit(row["side"], row["entry"], px, row["risk"], reason) if limit
+              else r_net(row["side"], row["entry"], px, row["risk"], entry_slipped=table == "sig"))
         con.execute(f"update {table} set status='closed', exit_time=?, exit_px=?, R=?, R_net=?, exit_reason=? where id=?",
                     (str(t), px, R, Rn, reason, row["id"]))
         con.commit()
