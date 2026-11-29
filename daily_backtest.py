@@ -16,7 +16,8 @@ DECIDE, CLOSE = pd.Timedelta(hours=2, minutes=30), pd.Timedelta(hours=16, minute
 GRID_TF, GRID_R = ("1h", "4h"), (1.0, 1.5, 2.0, 3.0)
 
 
-def trades(h1, m1, fund, tf, tp_r, fee=core.FEE, slip=core.SLIP):
+def trades(h1, m1, fund, tf, tp_r, fee=core.FEE, slip=core.SLIP, day_side=None):
+    """day_side: optional Series (UTC day -> +1/-1) replacing the 0-10 score side; days missing or 0 are skipped."""
     f = sg.features(h1, fund, tf)
     side, score, *_ = sg.call(f)
     close_t = f.index + pd.Timedelta(tf)
@@ -32,7 +33,9 @@ def trades(h1, m1, fund, tf, tp_r, fee=core.FEE, slip=core.SLIP):
         e = np.searchsorted(mt, (day + CLOSE).to_datetime64())
         if s >= len(mt) or e - s != int((CLOSE - DECIDE) / pd.Timedelta(minutes=1)) - 1:
             continue  # missing minutes
-        d, risk = int(side.iloc[i]), sg.SL_ATR * f.atr.iloc[i]
+        d, risk = int(side.iloc[i] if day_side is None else day_side.get(day, 0)), sg.SL_ATR * f.atr.iloc[i]
+        if d == 0:
+            continue
         entry = o[s] * (1 + d * slip)
         sl, tp = entry - d * risk, entry + d * tp_r * risk
         hit_sl = lo[s:e] <= sl if d == 1 else hi[s:e] >= sl
