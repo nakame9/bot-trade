@@ -16,7 +16,7 @@ DECIDE, CLOSE = pd.Timedelta(hours=2, minutes=30), pd.Timedelta(hours=16, minute
 GRID_TF, GRID_R = ("1h", "4h"), (1.0, 1.5, 2.0, 3.0)
 
 
-def trades(h1, m1, fund, tf, tp_r, fee=core.FEE, slip=core.SLIP, day_side=None):
+def trades(h1, m1, fund, tf, tp_r, fee=core.FEE, slip=core.SLIP, day_side=None, start=DEV0, end=DEV1):
     """day_side: optional Series (UTC day -> +1/-1) replacing the 0-10 score side; days missing or 0 are skipped."""
     f = sg.features(h1, fund, tf)
     side, score, *_ = sg.call(f)
@@ -24,7 +24,7 @@ def trades(h1, m1, fund, tf, tp_r, fee=core.FEE, slip=core.SLIP, day_side=None):
     mt, o, hi, lo, c = m1.index.values, *(m1[k].to_numpy() for k in ("open", "high", "low", "close"))
     ft, fr = fund.index.values, fund.to_numpy()
     out = []
-    for day in pd.date_range(DEV0, DEV1 - pd.Timedelta(days=1), freq="D", tz="UTC"):
+    for day in pd.date_range(start, end - pd.Timedelta(days=1), freq="D", tz="UTC"):
         t_dec = day + DECIDE
         i = close_t.searchsorted(t_dec, "right") - 1  # last bar closed by 02:30 UTC
         if i < 0 or not np.isfinite(f.d1_ema200.iloc[i]) or not np.isfinite(f.atr.iloc[i]):
