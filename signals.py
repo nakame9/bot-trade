@@ -127,6 +127,102 @@ def call(f):
     return side, score, pts, sl_, ss
 
 
+# ---- Score v2 (look #32): EMA 34/50/89/200, market structure H1/H4, price action, OI, ADX14, CVD. Frozen 2026-11-29.
+POINTS2 = {"ema": 2, "struct_h4": 2, "struct_h1": 1, "adx": 1, "pa": 1, "oi": 1, "cvd": 1, "rsi": 1}
+ADX_MIN, CLV_HI, OI_LAG = 20, 0.7, pd.Timedelta(minutes=5)
+
+
+def structure_bias(b):
+    """Break-of-structure bias after each close of bars b (+1/-1/0): 5-bar fractal swings, known 2 bars late; a close
+    above the latest unbroken swing high -> +1, below the latest unbroken swing low -> -1. Indexed by close time."""
+    hi, lo, cl = b.high.to_numpy(), b.low.to_numpy(), b.close.to_numpy()
+    bias, state, sw_hi, sw_lo = np.zeros(len(b), int), 0, None, None
+    for t in range(len(b)):
+        k = t - 2
+        if k >= 2:
+            if hi[k] > hi[k - 2:k].max() and hi[k] > hi[k + 1:t + 1].max():
+                sw_hi = hi[k]
+            if lo[k] < lo[k - 2:k].min() and lo[k] < lo[k + 1:t + 1].min():
+                sw_lo = lo[k]
+        if sw_hi is not None and cl[t] > sw_hi:
+            state, sw_hi = 1, None
+        elif sw_lo is not None and cl[t] < sw_lo:
+            state, sw_lo = -1, None
+        bias[t] = state
+    bar = b.index[1] - b.index[0] if len(b) > 1 else pd.Timedelta(hours=1)
+    return pd.Series(bias, index=b.index + bar)
+
+
+def adx(b, n=14):
+    """Wilder ADX with +DI / -DI."""
+    up, dn = b.high.diff(), -b.low.diff()
+    pdm = up.where((up > dn) & (up > 0), 0.0)
+    ndm = dn.where((dn > up) & (dn > 0), 0.0)
+    tr = atr(b, n)
+    pdi = 100 * pdm.ewm(alpha=1 / n, adjust=False).mean() / tr
+    ndi = 100 * ndm.ewm(alpha=1 / n, adjust=False).mean() / tr
+    dx = 100 * (pdi - ndi).abs() / (pdi + ndi)
+    return dx.ewm(alpha=1 / n, adjust=False).mean(), pdi, ndi
+
+
+def features2(h1, funding, tf="1h", oi=None):
+    """features() plus EMA 34/50/89/200 (on tf), H1 and H4 structure bias, candle direction and close location,
+    ADX14 with DI, CVD over the last 24 h (taker buy - taker sell), and the 24 h open-interest change.
+    oi: Series of open interest (UTC timestamps), or None -> NaN (no OI point)."""
+    f = features(h1, funding, tf)
+    bar = pd.Timedelta(tf)
+    b = h1 if tf == "1h" else bars(h1, tf)
+    close_t = b.index + bar
+    n24 = int(pd.Timedelta(hours=24) / bar)
+    for n in (34, 50, 89, 200):
+        f[f"ema{n}"] = ema(b.close, n).where(np.arange(len(b)) >= n - 1)
+    f["struct_h1"] = at_close(structure_bias(h1), pd.Timedelta(0), close_t).values
+    f["struct_h4"] = at_close(structure_bias(bars(h1, "4h")), pd.Timedelta(0), close_t).values
+    rng = (b.high - b.low).replace(0, np.nan)
+    f["clv"] = (b.close - b.low) / rng
+    f["body"] = np.sign(b.close - b.open)
+    f["adx"], f["pdi"], f["ndi"] = adx(b)
+    delta = 2 * b.taker_buy_base - b.volume  # taker buy - taker sell
+    f["cvd24"] = delta.rolling(n24).sum()
+    f["ret24"] = b.close / b.close.shift(n24) - 1
+    if oi is not None and len(oi):
+        now = at_close(oi, OI_LAG, close_t).values  # only rows stamped >= 5 min before the close
+        ago = at_close(oi, OI_LAG, close_t - pd.Timedelta(hours=24)).values
+        f["oi24"] = now / ago - 1
+    else:
+        f["oi24"] = np.nan
+    return f
+
+
+def points2(f, d):
+    """Score v2 points for side d on every bar (columns sum to 0-10)."""
+    p = pd.DataFrame(index=f.index)
+    stack = (f.ema34 > f.ema50) & (f.ema50 > f.ema89) & (f.ema89 > f.ema200)
+    if d == -1:
+        stack = (f.ema34 < f.ema50) & (f.ema50 < f.ema89) & (f.ema89 < f.ema200)
+    beyond200 = (f.close - f.ema200) * d > 0
+    p["ema"] = np.where(stack, 2, np.where(beyond200, 1, 0))
+    p["struct_h4"] = 2 * (f.struct_h4 == d)
+    p["struct_h1"] = f.struct_h1 == d
+    p["adx"] = (f.adx >= ADX_MIN) & ((f.pdi - f.ndi) * d > 0)
+    p["pa"] = (f.body == d) & ((f.clv >= CLV_HI) if d == 1 else (f.clv <= 1 - CLV_HI))
+    p["oi"] = (f.oi24 > 0) & (f.ret24 * d > 0)  # open interest rising with price moving this way: new positions
+    p["cvd"] = f.cvd24 * d > 0
+    p["rsi"] = ((f.rsi > 50) & (f.rsi <= 70)) if d == 1 else ((f.rsi < 50) & (f.rsi >= 30))
+    return p.fillna(0).astype(int)
+
+
+def call2(f):
+    """Score v2 call: side with the higher 0-10 score (tie -> D1 trend side)."""
+    pl, ps = points2(f, 1), points2(f, -1)
+    sl_, ss = pl.sum(axis=1), ps.sum(axis=1)
+    trend = np.sign(f.d1_close - f.d1_ema200).fillna(1).replace(0, 1)
+    side = pd.Series(np.where(sl_ > ss, 1, np.where(ss > sl_, -1, trend)), index=f.index).astype(int)
+    score = sl_.where(side == 1, ss)
+    pts = pl.where(np.repeat((side == 1).values[:, None], pl.shape[1], axis=1), ps)
+    return side, score, pts, sl_, ss
+
+
 if __name__ == "__main__":
     # self-check on synthetic data: a breakout of the prior-day high gives a LONG trigger, no lookahead on D1
     idx = pd.date_range("2024-01-01", periods=24 * 260, freq="1h", tz="UTC")
@@ -149,4 +245,12 @@ if __name__ == "__main__":
     cs, cscore, cpts, s_l, s_s = call(f)
     assert sum(POINTS.values()) == 10 and cscore.between(0, 10).all() and (cpts.sum(axis=1) == cscore).all()
     assert s_l.loc[t] == s_s.loc[t] == 4 and cs.loc[t] == -1  # tie: follow the D1 trend (below EMA200 here)
-    print("ok", side.loc[t], score.loc[t], cscore.loc[t])
+    # score v2: points sum to 0-10, BOS bias goes LONG after a close above a confirmed swing high, OI used only if given
+    f2 = features2(h1, fund, oi=pd.Series(np.linspace(100, 120, len(idx)), index=idx))
+    s2, sc2, p2, *_ = call2(f2)
+    assert sum(POINTS2.values()) == 10 and sc2.between(0, 10).all() and (p2.sum(axis=1) == sc2).all()
+    assert f2.oi24.iloc[-1] > 0 and features2(h1, fund).oi24.isna().all()
+    b = pd.DataFrame({"high": [10, 11, 15, 11, 10, 12, 13, 16, 14, 13, 17, 18.0]}, index=pd.date_range("2024", periods=12, freq="4h"))
+    b["low"], b["close"] = b.high - 2, b.high - 1
+    assert structure_bias(b).tolist() == [0] * 11 + [1]
+    print("ok", side.loc[t], score.loc[t], cscore.loc[t], sc2.iloc[-1])
