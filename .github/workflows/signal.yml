@@ -1,0 +1,47 @@
+# Daily BTC signal at 09:30 VN (02:30 UTC) and its TP/SL tracking, while the user's computer is off.
+# State (signals.db: daily calls, results, streaks) lives on the bot-state branch, one commit, force-pushed when it changes.
+# Needs repository secrets TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.
+name: signal
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"   # GitHub may start scheduled runs late; bot.py sends the daily call any time in 09:30-10:29 VN
+  workflow_dispatch:
+
+concurrency:
+  group: signal
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Load state
+        run: git fetch --depth 1 origin bot-state && git show FETCH_HEAD:signals.db > signals.db || echo "no state yet"
+      - name: Run
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          cp signals.db before.db 2>/dev/null || true
+          python bot.py cron
+      - name: Save state
+        if: always()
+        run: |
+          [ -f signals.db ] || exit 0
+          cmp -s signals.db before.db && exit 0
+          mkdir state && cp signals.db state/ && cd state
+          git init -q -b bot-state
+          git add signals.db
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -qm "bot state"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" bot-state
