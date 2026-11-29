@@ -72,7 +72,13 @@ def message(sig):
     r, d = sig["row"], sig["side"]
     flags = {k: bool(r[k]) for k in ("trend_d1", "trend_h4", "room", "momentum", "volume", "flow")} | {"level": True}
     return "\n".join([head(d, f"{sig['tf'].upper()} · {sig['score']}/6"), levels(sig["entry"], sig["sl"], sig["tp"]),
-                      why(r, d, flags), WARN])
+                      why(r, d, flags), structure(r), WARN])
+
+
+def structure(r):
+    """Market structure line (shown only; the decision does not use it): last two swing highs/lows on H4 and H1."""
+    return (f"Cấu trúc: H4 {sg.structure_text(r.get('ms_h4_hi'), r.get('ms_h4_lo'))} · "
+            f"H1 {sg.structure_text(r.get('ms_h1_hi'), r.get('ms_h1_lo'))}")
 
 
 def r_net(side, entry, px, risk, entry_slipped=False):
@@ -174,7 +180,8 @@ def make_call(now, tf="1h", tp_r=sg.TP_R):
     d, s, p = int(side.iloc[-1]), int(score.iloc[-1]), pts.iloc[-1]
     risk = sg.SL_ATR * f.atr.iloc[-1]
     sl, tp = px - d * risk, px + d * tp_r * risk
-    out = [head(d, f"{tf.upper()} · {s}/10"), levels(px, sl, tp), why(f.iloc[-1], d, {k: p[k] > 0 for k in p.index}), WARN]
+    out = [head(d, f"{tf.upper()} · {s}/10"), levels(px, sl, tp), why(f.iloc[-1], d, {k: p[k] > 0 for k in p.index}),
+           structure(f.iloc[-1]), WARN]
     return out, {"side": d, "score": s, "entry": px, "sl": sl, "tp": tp, "risk": risk,
                  "bar": str(f.index[-1] + pd.Timedelta(tf))}
 

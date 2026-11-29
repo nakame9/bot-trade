@@ -51,11 +51,12 @@ def test_message():
     r = pd.Series({"close": 97450.0, "pd_high": 97200.0, "pd_low": 95000.0, "d1_close": 96000.0, "d1_ema200": 80000.0,
                    "h4_slope": 1.0, "swing_high": 99999.0, "swing_low": 90000.0, "rsi": 62.0, "vol_x": 1.8, "taker": 0.58,
                    "atr_rel": 1.1, "funding": 0.0001, "trend_d1": True, "trend_h4": True, "room": False, "momentum": True,
-                   "volume": True, "flow": False})
+                   "volume": True, "flow": False, "ms_h4_hi": 1, "ms_h4_lo": 1, "ms_h1_hi": -1, "ms_h1_lo": 1})
     lines = message({"tf": "1h", "side": 1, "entry": 97450.0, "sl": 96300.0, "tp": 99750.0, "score": 5, "grade": "A",
                      "row": r}).split(chr(10))
     assert lines == ["🟢 LONG BTCUSDT · 1H · 5/6", "Entry 97,450 · SL 96,300 · TP 99,750",
                      "Lý do: phá đỉnh hôm qua · D1 tăng · H4 tăng · RSI 62 · vol 1.8×",
+                     "Cấu trúc: H4 HH·HL (tăng) · H1 LH·HL (đi ngang)",
                      "⚠️ Đây không phải lời khuyên đầu tư"], lines
 
 

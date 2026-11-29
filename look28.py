@@ -14,8 +14,9 @@ TF, TP_R, VALID = "4h", 1.5, 60
 MAKER, TAKER, SLIP = 0.0002, 0.0005, 0.0002  # assumed VIP0 fees (registration)
 
 
-def limit_trades(h1, m1, fund, k=1.0):
-    """k scales all fees and slippage (k=2: doubled-cost check)."""
+def limit_trades(h1, m1, fund, k=1.0, day_side=None):
+    """k scales all fees and slippage (k=2: doubled-cost check). day_side: optional Series (UTC day -> +1/-1) replacing the score side
+    (used by later looks; days missing or 0 are skipped)."""
     f = sg.features(h1, fund, TF)
     side, score, *_ = sg.call(f)
     close_t = f.index + pd.Timedelta(TF)
@@ -32,7 +33,9 @@ def limit_trades(h1, m1, fund, k=1.0):
         e = np.searchsorted(mt, (day + db.CLOSE).to_datetime64())
         if s >= len(mt) or e - s != int((db.CLOSE - db.DECIDE) / pd.Timedelta(minutes=1)) - 1:
             continue
-        d, risk, p = int(side.iloc[i]), sg.SL_ATR * f.atr.iloc[i], o[s]
+        d, risk, p = int(side.iloc[i] if day_side is None else day_side.get(day, 0)), sg.SL_ATR * f.atr.iloc[i], o[s]
+        if d == 0:
+            continue
         sl, tp = p - d * risk, p + d * TP_R * risk
         through = lo[s:s + VALID] < p if d == 1 else hi[s:s + VALID] > p
         if not through.any():

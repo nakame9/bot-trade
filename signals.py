@@ -37,6 +37,26 @@ def at_close(series, bar, closes):
     return s.reindex(s.index.union(closes)).ffill().reindex(closes)
 
 
+def swing_structure(b):
+    """Market structure from 5-bar fractal swings (known 2 bars after the swing bar), at each close of bars b:
+    hi = +1 if the latest swing high is above the one before (HH), -1 if below (LH), 0 if fewer than two yet;
+    lo = +1 if the latest swing low is above the one before (HL), -1 if below (LL). Indexed by close time."""
+    h, l = b.high.to_numpy(), b.low.to_numpy()
+    hi, lo = np.zeros(len(b), int), np.zeros(len(b), int)
+    highs, lows = [], []
+    for t in range(len(b)):
+        k = t - 2
+        if k >= 2:
+            if h[k] > h[k - 2:k].max() and h[k] > h[k + 1:t + 1].max():
+                highs.append(h[k])
+            if l[k] < l[k - 2:k].min() and l[k] < l[k + 1:t + 1].min():
+                lows.append(l[k])
+        hi[t] = np.sign(highs[-1] - highs[-2]) if len(highs) > 1 else 0
+        lo[t] = np.sign(lows[-1] - lows[-2]) if len(lows) > 1 else 0
+    bar = b.index[1] - b.index[0] if len(b) > 1 else pd.Timedelta(hours=1)
+    return pd.DataFrame({"hi": hi, "lo": lo}, index=b.index + bar)
+
+
 def features(h1, funding, tf="1h"):
     """One row per base bar (open time index), values known at that bar's close."""
     bar = pd.Timedelta(tf)
@@ -61,7 +81,20 @@ def features(h1, funding, tf="1h"):
     f["swing_low"] = at_close(h4.low.rolling(SWING_N).min(), pd.Timedelta(hours=4), close_t).values
     f["funding"] = at_close(funding, pd.Timedelta(0), close_t).values
     f["prev_close"] = b.close.shift()
+    for name, src in (("ms_h1", h1), ("ms_h4", h4)):  # HH/LH (hi) and HL/LL (lo), as known at this close
+        ms = swing_structure(src)
+        f[f"{name}_hi"] = at_close(ms.hi, pd.Timedelta(0), close_t).values
+        f[f"{name}_lo"] = at_close(ms.lo, pd.Timedelta(0), close_t).values
     return f
+
+
+def structure_text(hi, lo):
+    """'HH·HL (tăng)', 'LH·LL (giảm)', mixed -> 'đi ngang', not enough swings -> '—'."""
+    if not hi or not lo or not np.isfinite(hi) or not np.isfinite(lo):
+        return "—"
+    a, b = ("HH" if hi > 0 else "LH"), ("HL" if lo > 0 else "LL")
+    trend = "tăng" if hi > 0 and lo > 0 else "giảm" if hi < 0 and lo < 0 else "đi ngang"
+    return f"{a}·{b} ({trend})"
 
 
 def evaluate(f):
@@ -253,4 +286,10 @@ if __name__ == "__main__":
     b = pd.DataFrame({"high": [10, 11, 15, 11, 10, 12, 13, 16, 14, 13, 17, 18.0]}, index=pd.date_range("2024", periods=12, freq="4h"))
     b["low"], b["close"] = b.high - 2, b.high - 1
     assert structure_bias(b).tolist() == [0] * 11 + [1]
+    # market structure: highs 15 then 16 -> HH; lows 8 (bar 4) then 11 (bar 9) -> HL; known 2 bars after each swing
+    ms = swing_structure(b)
+    assert ms.hi.tolist() == [0] * 9 + [1] * 3 and ms.lo.iloc[-1] == 1, ms
+    assert structure_text(1, 1) == "HH·HL (tăng)" and structure_text(-1, -1) == "LH·LL (giảm)"
+    assert structure_text(1, -1) == "HH·LL (đi ngang)" and structure_text(0, 1) == "—"
+    assert {"ms_h1_hi", "ms_h4_lo"} <= set(f.columns)
     print("ok", side.loc[t], score.loc[t], cscore.loc[t], sc2.iloc[-1])
