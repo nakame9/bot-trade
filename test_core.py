@@ -192,6 +192,25 @@ def test_track_after_outage():
     assert row[0] == "closed" and row[1] == "hết giờ" and row[2] == str(t0 + pd.Timedelta(minutes=1) + pd.Timedelta(hours=24))
 
 
+
+def test_collect_checksum():
+    """collect.fetch writes a file only when its SHA-256 matches the published CHECKSUM, and never rewrites it."""
+    import hashlib
+    import tempfile
+    from pathlib import Path
+    import collect
+    body = b"zip-bytes"
+    good = (hashlib.sha256(body).hexdigest() + "  x.zip").encode()
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "a" / "x.zip"
+        collect.get = lambda url: good.replace(b"0", b"1", 1) if url.endswith("CHECKSUM") else body
+        assert not collect.fetch("u", p) and not p.exists()  # mismatch: nothing written
+        collect.get = lambda url: good if url.endswith("CHECKSUM") else body
+        assert collect.fetch("u", p) and p.read_bytes() == body
+        collect.get = lambda url: b"other"
+        assert not collect.fetch("u", p) and p.read_bytes() == body  # existing file kept
+
+
 if __name__ == "__main__":
     test_resample_full()
     test_outcomes()
@@ -205,4 +224,5 @@ if __name__ == "__main__":
     test_daily()
     test_daily_close_2330()
     test_track_after_outage()
+    test_collect_checksum()
     print("ok")

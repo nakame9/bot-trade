@@ -1,0 +1,49 @@
+# Daily copy of Binance public futures data (open interest, long/short ratios, taker ratio, funding) to the
+# market-data branch. Files are only added, never rewritten (collect.py). data.binance.vision is reachable from
+# GitHub runners, unlike fapi.binance.com.
+name: collect
+
+on:
+  schedule:
+    - cron: "20 3 * * *"   # 10:20 VN; Binance publishes the previous UTC day during the night
+  workflow_dispatch:
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Open the market-data branch
+        run: |
+          if git ls-remote --exit-code --heads origin market-data >/dev/null; then
+            git fetch --depth 1 origin market-data
+            git worktree add store FETCH_HEAD
+            git -C store checkout -q -B market-data
+          else
+            git worktree add --detach store
+            git -C store checkout -q --orphan market-data
+            git -C store rm -rq --cached . && git -C store clean -fdqx
+          fi
+      - name: Collect
+        run: python collect.py store
+      - name: Save
+        run: |
+          cd store
+          git add -A metrics funding 2>/dev/null || true
+          git diff --cached --quiet && { echo "nothing new"; exit 0; }
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com \
+            commit -qm "market data $(date -u +%F)"
+          git push -q origin market-data
