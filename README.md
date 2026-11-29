@@ -1,52 +1,74 @@
 # bot-trade
 
-Research on rule-based BTC signals with strict, pre-registered backtests.
-**Status: 24 hypotheses tested, none passed. All their rule code was removed on 2026-11-28 at the user's request; core.py keeps only the indicators and the M1 trade simulator. Results stay in reports/ and PLAN.md. No signal is sent until a new rule passes its tests.** Details and every result: [PLAN.md](PLAN.md).
+Telegram signal bot for BTCUSDT (Binance USDⓈ-M perpetual), with the research behind it.
+**Paper only: it sends signals and tracks them, it places no orders. No rule has an edge after costs** (33 looks, see
+below). Not financial advice.
 
-Not financial advice. This is research code: simulations of past data, no live orders.
+## What runs
 
-## Layout
-
-```
-Binance public REST ──> data.py ──> data/*.csv (gitignored, reproducible)
-core.py   indicators (ema, atr, resample_full), M1 trade simulator outcomes() (SL-first, gaps, fees, slippage,
-          funding), run(), metrics(); no signal rules
-bot.py    Telegram sender; message = symbol, side, Entry, TP, SL
-reports/  results of every look; PLAN.md: registration before each run, result after
-```
-
-Each hypothesis: registered in PLAN.md (rules + pass gates) → run once on dev
-[2020-05-28, 2025-11-28) → only if it passes, a separately approved single run on the
-holdout [2025-11-28, 2026-11-28) → only then paper trading. The holdout is still unused.
-
-## Results
-
-| # | Hypothesis | Dev result |
+| Where | What | How |
 |---|---|---|
-| 1-8 | EMA trend, H1 (A-H) | best +0.08R, failed robustness |
-| 9-11 | EMA trend, H4/D1 (J/K/L) | -0.05 to +0.04R |
-| 12 | H2 shock reversal | -0.09R, 0/5 windows |
-| 13 | Funding carry spot-perp | +1.14 pp/yr over cash, below cash 2022-25 |
-| 14 | Walk-forward selection | -0.07R |
-| 15 | ORB on BTC (NYSE session) | gross 0.00R, net -0.34R |
-| 16 | Vol targeting BTC spot | CAGR +1.7 pp, Sharpe +0.07 vs static, DD only -5% (gate -25%) |
-| 17 | Donchian 20/10 BTC spot (handbook W02) | +1.14R/trade, DD 42% vs 77%, Calmar +0.17 (gate +0.25), 5 trades in one window (gate 6) |
-| 18 | H4 fade of prior-day high/low, TP at pivot | win rate 64.4% but -0.056R/trade, 1/5 windows; search stopped |
-| 19 | ETH spot, weekly ETHBTC 28-day momentum (multi-market S1) | CAGR 19.7% vs 69.8% benchmark, delta < 0, 1/4 segments |
-| 20 | PAXG spot, Donchian 55/20 (S2) | 9 round trips < 12: insufficient sample |
-| 21 | ETH perp long/short, 28-day momentum (F1) | delta < 0, short side ~0; 3x and 10x liquidated in dev |
-| 22 | BTC perp, one trade every day, 7-day momentum, SL 1 ATR D1, exit end of day | -0.020R/trade, 1/5 windows, worse than always-LONG; 5/7 gates failed |
-| 23 | BTC perp, side of the 00:00-02:00 UTC H2 bar, SL 1 ATR H2, TP 2R, one trade per day (PLAN.md 21) | -0.147R/trade, 0/5 windows, -41% NAV at 0.2% risk; 5/6 gates failed |
-| 24 | BTC perp, H1 EMA34 cross in the H4-stack + D1-EMA200 trend, 07:00-22:00 VN, fallback at block end, SL 2 ATR H1, TP 2R (PLAN.md 22) | -0.087R/trade, 0/5 windows, -15% NAV; 82% of entries were fallbacks; 6/7 gates failed |
+| Your PC (Windows Task Scheduler task `bottrade-bot`, at logon) | `/btc` or `/btc 1h`, `/btc 4h` in Telegram; automatic H1/H4 signals | `start_bot.ps1` -> `python bot.py loop` |
+| GitHub Actions `signal` (every 15 min) | Daily signal at 09:30 VN, tracked to TP / SL / 23:30 VN close, win/loss streak | `python bot.py cron`, state on branch `bot-state` |
+| GitHub Actions `collect` (daily 10:20 VN) | Copy of Binance public futures data: 5-min open interest, long/short ratios, taker ratio (from 2020-09), funding | `python collect.py`, files on branch `market-data` |
+
+Binance Futures blocks GitHub runners (HTTP 451): on GitHub the bot falls back to Binance spot data (no funding).
+Secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (user environment variables on the PC, repository secrets on GitHub).
+
+## How a signal is decided
+
+1. `signals.features`: closed bars only. D1 close vs EMA200, EMA50-H4 slope, prior-day high/low, H4 swings, RSI14,
+   volume vs its 20-bar mean, taker buy share, ATR14, funding, market structure (HH/HL/LH/LL on H4 and H1).
+2. `signals.points`: score each side 0-10: D1 trend 2, H4 trend 2, RSI 2, level 1, room to TP 1, volume 1, taker 1.
+3. `signals.call`: the side with the higher score (tie: D1 trend). There is no minimum score.
+4. `bot.make_call`: entry at the live price, SL 1.5 ATR of the timeframe, TP 2R (`/btc`) or 1.5R (daily).
+   The daily 09:30 signal is a limit at that price, valid 60 min, filled only if traded through (look #28);
+   unfilled days are skipped. Market structure is shown in the message but does not decide.
+
+Trades are tracked on M1 bars from their entry minute (`bot.track`): SL first if SL and TP share a minute, gaps
+through SL fill at the open; R after fees and slippage uses the backtest's formula. The streak counts daily trades
+closed at TP or SL; 23:30 closes only add to the P&L.
+
+## Results (dev 2020-05-28 to 2025-11-28; holdout 2025-11-28 to 2026-11-28, now used)
+
+| Look | Idea | Result per trade | Report |
+|---|---|---|---|
+| 1-24 | EMA trends, breakouts, ORB, fades, carry, momentum, vol targeting, Donchian (H1 to D1) | all failed | git history at `3f86be4` (README, PLAN.md) |
+| 25 / 26 | Prior-day breakout + 0-6 score, H1 / H4 | H1 -0.10R (grade A); H4 A +0.25R on 23 trades only | `reports/scoring_dev.md` |
+| /btc | 0-10 score on every H1 bar | every score 3-10 negative, PF < 1, corr(score, R) +0.01 | `reports/score_levels_dev.md`, `reports/gross_net_by_score.md` |
+| 27 | 0-10 score on H4 | +0.014R, fails 4/6 gates | `reports/look27_dev.md` |
+| daily | 09:30 rule, 2 timeframes x 4 TPs | best H4 TP 1.5R: -0.046R | `reports/daily_choice_dev.md` |
+| 28 | Limit entry for the daily rule | -0.021R, fails 4/6, **runs in the bot** (best found) | `reports/look28_dev.md` |
+| 29 | Coinbase premium side | -0.055R | `reports/look29_dev.md` |
+| 30 | Fade the global long/short ratio | -0.026R | `reports/look30_dev.md` |
+| 31 | SMC: H4 BOS bias + fresh H1 FVG | -0.024R (+0.002R without the bias) | `reports/look31_dev.md` |
+| 32 | Score v2: EMA 34/50/89/200, structure, PA, OI, ADX, CVD | -0.063R | `reports/look32_dev.md` |
+| 33 | Market structure HH/HL/LH/LL in the score | -0.032R | `reports/look33_dev.md` |
+| holdout | Daily rule (market entry) on 2026 | -0.041R over 365 trades, matches dev | `reports/holdout_daily.md` |
+
+Costs are the main problem: gross about +0.03R per trade against 0.06R (H4) to 0.48R (M5) of fees and slippage.
+Each look was registered before its single dev run (`reports/look*_registration.md`). The holdout is used, so a new
+rule can only be confirmed on forward data: the bot journals every trade with net R in `signals.db`.
+
+## Files
+
+| File | Role |
+|---|---|
+| `bot.py` | Telegram bot: messages, `/btc`, daily signal, tracking, `loop` / `cron` |
+| `signals.py` | Features, scores, market structure |
+| `core.py` | Indicators and the M1 trade simulator used by every backtest |
+| `data.py` | Binance REST download (H1, M1, funding) into `data/` (gitignored) |
+| `collect.py` | Binance public-data copy for the `market-data` branch |
+| `backtest.py`, `daily_backtest.py`, `look27.py` ... `look33.py`, `holdout_daily.py` | Research runs, one per look |
+| `test_core.py` | Tests: `python test_core.py`; also `python signals.py` and `python look31.py check` |
+| `discussion_log_16_*.md`, `discussion_log_17_*.md` | Planning discussions (Codex, Claude; Gemini out of quota) |
 
 ## Run
 
 Python 3.11, `pip install -r requirements.txt`.
 
-```bash
-python test_core.py          # tests, offline, synthetic data
-python data.py               # fetch/refresh H1 klines; see data.py for 1m/funding
-python data.py manifest      # SHA-256 of every data file -> reports/data_manifest.md
 ```
-
-Costs are assumptions (`core.FEE`, `core.SLIP`): set them to your real fee tier before any holdout run.
+python test_core.py          # tests
+python bot.py status 4h      # what /btc 4h would answer now
+python bot.py loop           # the PC bot (the scheduled task runs this via start_bot.ps1)
+```
