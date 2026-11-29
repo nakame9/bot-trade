@@ -46,7 +46,7 @@ def test_truncate():
 
 
 def test_message():
-    """Automatic H1/H4 signal: short, 4 lines, reasons only for the components that count."""
+    """Automatic H1/H4 signal: side and score, levels, one short reason line (only components that count), warning."""
     from bot import message
     r = pd.Series({"close": 97450.0, "pd_high": 97200.0, "pd_low": 95000.0, "d1_close": 96000.0, "d1_ema200": 80000.0,
                    "h4_slope": 1.0, "swing_high": 99999.0, "swing_low": 90000.0, "rsi": 62.0, "vol_x": 1.8, "taker": 0.58,
@@ -54,9 +54,9 @@ def test_message():
                    "volume": True, "flow": False})
     lines = message({"tf": "1h", "side": 1, "entry": 97450.0, "sl": 96300.0, "tp": 99750.0, "score": 5, "grade": "A",
                      "row": r}).split(chr(10))
-    assert lines == ["🟢 LONG BTCUSDT · 1H · Hạng A 5/6", "Entry 97,450 · SL 96,300 · TP 99,750",
-                     "Lý do: phá đỉnh hôm qua 97,200 · D1 tăng · H4 tăng · RSI 62 · vol 1.8×",
-                     "📝 Paper · chưa có lợi thế đã kiểm định"], lines
+    assert lines == ["🟢 LONG BTCUSDT · 1H · 5/6", "Entry 97,450 · SL 96,300 · TP 99,750",
+                     "Lý do: phá đỉnh hôm qua · D1 tăng · H4 tăng · RSI 62 · vol 1.8×",
+                     "⚠️ Đây không phải lời khuyên đầu tư"], lines
 
 
 def test_r_net():
@@ -106,13 +106,14 @@ def test_no_duplicate():
         pass
 
 
-def test_is_btc():
-    from bot import is_btc
+def test_btc_tf():
+    from bot import btc_tf
     u = lambda text, chat=42, date=1000: {"message": {"text": text, "chat": {"id": chat}, "date": date}}
-    assert is_btc(u("/btc"), "42", 1010) and is_btc(u("/BTC@MyBot now"), 42, 1010)
-    assert not is_btc(u("/btc", chat=7), "42", 1010)   # another chat
-    assert not is_btc(u("/btc"), "42", 2000)           # stale, queued while the bot was off
-    assert not is_btc(u("/eth"), "42", 1010) and not is_btc({"edited_message": {}}, "42", 1010)
+    assert btc_tf(u("/btc"), "42", 1010) == "1h" and btc_tf(u("/BTC@MyBot 1h"), 42, 1010) == "1h"
+    assert btc_tf(u("/btc 4h"), "42", 1010) == "4h" and btc_tf(u("/btc H4"), "42", 1010) == "4h"
+    assert btc_tf(u("/btc", chat=7), "42", 1010) is None   # another chat
+    assert btc_tf(u("/btc"), "42", 2000) is None           # stale, queued while the bot was off
+    assert btc_tf(u("/eth"), "42", 1010) is None and btc_tf({"edited_message": {}}, "42", 1010) is None
 
 
 def test_streaks():
@@ -128,8 +129,8 @@ def test_daily():
     import bot
     bot.DB, sent = ":memory:", []
     bot.send = lambda t: sent.append(t) or True
-    call = ["🟢 LONG BTCUSDT · 7/10", "Entry 100 · SL 99 · TP 102", "Lý do: D1 tăng", "Lịch sử 7/10: …", "📝 Paper"]
-    bot.make_call = lambda now: (call, {"side": 1, "score": 7, "entry": 100.0, "sl": 99.0, "tp": 102.0, "risk": 1.0})
+    call = ["🟢 LONG BTCUSDT · 7/10", "Entry 100 · SL 99 · TP 102", "Lý do: D1 tăng", "⚠️ Đây không phải lời khuyên đầu tư"]
+    bot.make_call = lambda now, *a: (call, {"side": 1, "score": 7, "entry": 100.0, "sl": 99.0, "tp": 102.0, "risk": 1.0})
     con = bot.db()
     utc = lambda vn: pd.Timestamp(vn, tz="UTC") - bot.VN
     bot.daily(con, utc("2026-12-01 09:29"))
@@ -137,7 +138,8 @@ def test_daily():
     bot.daily(con, utc("2026-12-01 09:30"))
     bot.daily(con, utc("2026-12-01 10:29"))
     bot.daily(con, utc("2026-12-01 10:30"))  # after the hour: nothing (already sent anyway)
-    assert len(sent) == 1 and sent[0].startswith("⏰ 09:30 · 🟢 LONG") and "chưa có lệnh đóng" in sent[0], sent
+    assert sent == ["⏰ 09:30 · 🟢 LONG BTCUSDT · 7/10\nEntry 100 · SL 99 · TP 102\nLý do: D1 tăng\n"
+                    "📈 Chuỗi: chưa có lệnh đóng\n⚠️ Đây không phải lời khuyên đầu tư"], sent
     assert con.execute("select sent_at from daily").fetchone()[0]  # stamped: Telegram said ok
     mi = pd.date_range(utc("2026-12-01 09:31"), periods=30, freq="1min", tz="UTC")
     m1 = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=mi)
@@ -146,9 +148,30 @@ def test_daily():
     bot.m1_range = lambda a, b: asked.append((a, b)) or m1[(m1.index >= a) & (m1.index < b)]
     bot.track(con, utc("2026-12-01 10:01"), "daily")
     assert asked[0][0] == utc("2026-12-01 09:31")  # read from the entry minute, not "the last n minutes"
-    assert "TP 102 · +1.8" in sent[1] and "thắng 1" in sent[1] and "1W-0L" in sent[1], sent[1]
+    assert sent[1].startswith("✅ 09:30 01/12 LONG: TP · +1.8") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +1.8" in sent[1], sent[1]
     bot.daily(con, utc("2026-12-03 11:00"))  # 2 Dec never ran, 3 Dec ran after the window
     assert len(sent) == 2 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
+
+
+def test_daily_close_2330():
+    """A daily trade with neither SL nor TP closes at 23:30 VN of its day; it adds to the P&L, not to the streak."""
+    import bot
+    bot.DB, sent = ":memory:", []
+    bot.send = lambda t: sent.append(t) or True
+    con = bot.db()
+    utc = lambda vn: pd.Timestamp(vn, tz="UTC") - bot.VN
+    for day, entry, close in (("2026-12-01", 100, 102.5), ("2026-12-02", 100, 100.4)):  # day 1 hits TP, day 2 drifts
+        con.execute("""insert into daily (day, time, side, score, entry, sl, tp, risk, status, version)
+                       values (?,?,1,7,?,99,102,1,'open',?)""", (day, str(utc(day + " 09:30")), entry, bot.DAILY_VERSION))
+        mi = pd.date_range(utc(day + " 09:31"), utc(day + " 23:59"), freq="1min", tz="UTC")
+        m1 = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=mi)
+        m1.iloc[-1, :] = close
+        m1.loc[mi[mi < utc(day + " 23:30")][-1], ["high", "close"]] = [max(100.5, close), close]
+        bot.m1_range = lambda a, b, m1=m1: m1[(m1.index >= a) & (m1.index < b)]
+        bot.track(con, utc(day + " 23:45"), "daily")
+    rows = con.execute("select exit_reason, exit_time from daily order by id").fetchall()
+    assert rows[0][0] == "TP" and rows[1][0] == "hết giờ" and rows[1][1] == str(utc("2026-12-02 23:30")), rows
+    assert sent[1].startswith("⏹ 09:30 02/12 LONG: đóng 23:30 · +0.26R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +2.1" in sent[1], sent
 
 
 def test_track_after_outage():
@@ -177,8 +200,9 @@ if __name__ == "__main__":
     test_r_net()
     test_exit_check()
     test_no_duplicate()
-    test_is_btc()
+    test_btc_tf()
     test_streaks()
     test_daily()
+    test_daily_close_2330()
     test_track_after_outage()
     print("ok")

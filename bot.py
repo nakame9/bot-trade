@@ -4,7 +4,7 @@ Needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the environment.
   python bot.py tick        one check of the H1/H4 signals (every minute)
   python bot.py cron        daily DAILY_AT signal + its tracking (GitHub Actions, .github/workflows/signal.yml)
   python bot.py loop        H1/H4 signals every minute and answer /btc (the daily signal runs in cron)
-  python bot.py status      print what /btc would answer"""
+  python bot.py status [4h] print what /btc [1h|4h] would answer"""
 import json
 import os
 import sqlite3
@@ -23,19 +23,16 @@ import signals as sg
 SYMBOL = "BTCUSDT"
 TFS = {"1h": 24 * 60, "4h": 72 * 60}  # timeframe -> max hold (minutes), same as backtest.py
 DAILY_AT = "09:30"  # VN time of the automatic daily signal; sent within the following hour
-CALL_VERSION, SIG_VERSION = "call10-v1", "conf6-v1"  # rule versions stored with every trade
+DAILY_CLOSE = "23:30"  # VN time: an open daily trade is closed here (P&L only, not a win or a loss)
+# Daily signal: the best of 8 (timeframe x TP) on dev, reports/daily_choice_dev.md; still negative there (-0.046R/day)
+DAILY_TF, DAILY_TP_R, DAILY_VERSION = "4h", 1.5, "daily-h4-1.5R-v1"
+CALL_VERSION = {"1h": "call10-v1", "4h": "call10-h4-v1"}  # /btc 1h, /btc 4h
+SIG_VERSION = "conf6-v1"  # rule versions stored with every trade
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signals.db")
 VN = pd.Timedelta(hours=7)
 M = pd.Timedelta(minutes=1)
 SPOT_API = "https://data-api.binance.vision/api/v3"
-STATE_URL = "https://raw.githubusercontent.com/nakame9/bot-trade/bot-state/signals.db"
 SPOT = False  # set by market() when the futures API is blocked
-# Dev stats per 0-10 score (H1 Perp, one position, net of costs): trades, win, PF, R/trade. reports/score_levels_dev.md
-# ponytail: frozen numbers; replace with forward stats once the journal has enough closed trades per score
-SCORE_STATS = {3: (45, .200, .44, -.434), 4: (1003, .387, .88, -.074), 5: (2652, .378, .87, -.085),
-               6: (3157, .370, .86, -.096), 7: (2503, .375, .89, -.075), 8: (1399, .375, .87, -.086),
-               9: (495, .382, .94, -.044), 10: (77, .377, .82, -.129)}
-PAPER = "📝 Paper · chưa có lợi thế đã kiểm định"
 
 
 def fmt(x):
@@ -50,30 +47,28 @@ def levels(entry, sl, tp):
     return f"Entry {fmt(entry)} · SL {fmt(sl)} · TP {fmt(tp)}"
 
 
-def history(score):
-    s = SCORE_STATS.get(score)
-    return f"Lịch sử {score}/10: win {s[1]:.0%} · PF {s[2]:.2f} · {s[3]:+.2f}R/lệnh" if s else f"Lịch sử {score}/10: chưa có"
+WARN = "⚠️ Đây không phải lời khuyên đầu tư"
 
 
 def why(r, side, flags):
-    """Short reasons: only the components that count for this side."""
+    """One short reason line: only the components that count for this side."""
     up = side == 1
-    txt = {"level": f"{'phá đỉnh' if up else 'thủng đáy'} hôm qua {fmt(r.pd_high if up else r.pd_low)}"
-                    if (r.close > r.pd_high if up else r.close < r.pd_low) else "sát vùng hỗ trợ/kháng cự",
+    broke = r.close > r.pd_high if up else r.close < r.pd_low
+    txt = {"level": f"{'phá đỉnh' if up else 'thủng đáy'} hôm qua" if broke else "sát hỗ trợ/kháng cự",
            "trend_d1": f"D1 {'tăng' if r.d1_close > r.d1_ema200 else 'giảm'}",
            "trend_h4": f"H4 {'tăng' if r.h4_slope > 0 else 'giảm'}",
-           "room": "đường tới TP trống", "momentum": f"RSI {r.rsi:.0f}",
-           "volume": f"vol {r.vol_x:.1f}×", "flow": f"taker {r.taker:.0%}"}
+           "momentum": f"RSI {r.rsi:.0f}", "volume": f"vol {r.vol_x:.1f}×", "flow": f"taker {r.taker:.0%}",
+           "room": "TP thoáng"}
     on = [v for k, v in txt.items() if flags.get(k)]
     return "Lý do: " + (" · ".join(on) if on else "—")
 
 
 def message(sig):
-    """Automatic H1/H4 signal. sig: tf, side, entry, sl, tp, score, grade, row (features + component flags)."""
+    """Automatic H1/H4 signal: side, timeframe, score, levels, one reason line, warning."""
     r, d = sig["row"], sig["side"]
     flags = {k: bool(r[k]) for k in ("trend_d1", "trend_h4", "room", "momentum", "volume", "flow")} | {"level": True}
-    return "\n".join([head(d, f"{sig['tf'].upper()} · Hạng {sig['grade']} {sig['score']}/6"),
-                      levels(sig["entry"], sig["sl"], sig["tp"]), why(r, d, flags), PAPER])
+    return "\n".join([head(d, f"{sig['tf'].upper()} · {sig['score']}/6"), levels(sig["entry"], sig["sl"], sig["tp"]),
+                      why(r, d, flags), WARN])
 
 
 def r_net(side, entry, px, risk, entry_slipped=False):
@@ -113,12 +108,15 @@ def updates(offset, timeout):
         return json.load(r)["result"]
 
 
-def is_btc(update, chat, now_s):
-    """True for a fresh /btc (or /btc@BotName) from the owner chat; other chats are ignored (only the owner gets answers)."""
+def btc_tf(update, chat, now_s):
+    """Timeframe asked by a fresh /btc from the owner chat: "/btc" or "/btc 1h" -> "1h", "/btc 4h" (or h4, 4) -> "4h".
+    None for anything else; other chats are ignored (only the owner gets answers)."""
     m = update.get("message") or {}
-    words = (m.get("text") or "").split()
-    return (bool(words) and words[0].split("@")[0].lower() == "/btc" and str(m.get("chat", {}).get("id")) == str(chat)
-            and now_s - m.get("date", 0) < 120)  # skip stale commands queued while the bot was off
+    words = (m.get("text") or "").lower().split()
+    if (not words or words[0].split("@")[0] != "/btc" or str(m.get("chat", {}).get("id")) != str(chat)
+            or now_s - m.get("date", 0) >= 120):  # skip stale commands queued while the bot was off
+        return None
+    return "4h" if len(words) > 1 and "4" in words[1] else "1h"
 
 
 def streaks(rs):
@@ -135,56 +133,45 @@ def streaks(rs):
 
 
 def streak_text(con):
-    rs = [r[0] for r in con.execute("select coalesce(R_net, R) from daily where status='closed' order by id")]
-    if not rs:
-        return f"📈 Chuỗi {DAILY_AT}: chưa có lệnh đóng"
-    s = streaks(rs)
+    """Streak over daily trades closed at TP or SL; trades closed by time only add to the P&L."""
+    rows = con.execute("select coalesce(R_net, R), exit_reason from daily where status='closed' order by id").fetchall()
+    if not rows:
+        return "📈 Chuỗi: chưa có lệnh đóng"
+    pnl = sum(r[0] for r in rows)
+    hits = [r[0] for r in rows if r[1] in ("TP", "SL", None)]  # None: rows closed before exit_reason existed
+    if not hits:
+        return f"📈 Chuỗi: chưa có TP/SL · Lãi/lỗ {pnl:+.2f}R"
+    s = streaks(hits)
     cur = f"thắng {s['current']}" if s["current"] > 0 else f"thua {-s['current']}"
-    return f"📈 Chuỗi {DAILY_AT}: {cur} (max {s['max_win']}W/{s['max_loss']}L) · {s['wins']}W-{s['losses']}L · {sum(rs):+.1f}R"
+    return f"📈 Chuỗi: {cur} · {s['wins']}W-{s['losses']}L · Lãi/lỗ {pnl:+.2f}R"
 
 
-def remote_streak():
-    """Streak line from the state that GitHub Actions keeps on the bot-state branch (the daily signal runs there)."""
-    import tempfile
-    try:
-        with urllib.request.urlopen(STATE_URL, timeout=15) as r, tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
-            f.write(r.read())
-        con = sqlite3.connect(f.name)
-        try:
-            migrate(con)
-            return streak_text(con)
-        finally:
-            con.close()
-            os.unlink(f.name)
-    except (OSError, sqlite3.Error):
-        return None
-
-
-def make_call(now):
-    """Always one trade: side with the higher 0-10 score on the last closed H1 bar, entry at the live price.
-    Returns (short message lines, trade dict)."""
+def make_call(now, tf="1h", tp_r=sg.TP_R):
+    """Always one trade: side with the higher 0-10 score on the last closed bar of `tf` (features and ATR on that
+    timeframe), entry at the live price, SL 1.5 ATR, TP tp_r R. Returns (short message lines, trade dict)."""
     px = float(market(f"ticker/price?symbol={SYMBOL}")["price"])
     h1, fund = klines("1h", 5500), funding_now()
-    f = sg.features(h1, fund)
-    side, score, pts, _, _ = sg.call(f)
-    r, d, s, p = f.iloc[-1], int(side.iloc[-1]), int(score.iloc[-1]), pts.iloc[-1]
-    risk = sg.SL_ATR * r.atr
-    sl, tp = px - d * risk, px + d * sg.TP_R * risk
-    out = [head(d, f"{s}/10"), levels(px, sl, tp), why(r, d, {k: p[k] > 0 for k in p.index}), history(s), PAPER]
+    f = sg.features(h1, fund, tf)
+    side, score, pts, *_ = sg.call(f)
+    d, s, p = int(side.iloc[-1]), int(score.iloc[-1]), pts.iloc[-1]
+    risk = sg.SL_ATR * f.atr.iloc[-1]
+    sl, tp = px - d * risk, px + d * tp_r * risk
+    out = [head(d, f"{tf.upper()} · {s}/10"), levels(px, sl, tp), why(f.iloc[-1], d, {k: p[k] > 0 for k in p.index}), WARN]
     return out, {"side": d, "score": s, "entry": px, "sl": sl, "tp": tp, "risk": risk,
-                 "bar": str(f.index[-1] + pd.Timedelta(hours=1))}
+                 "bar": str(f.index[-1] + pd.Timedelta(tf))}
 
 
-def status(now=None):
-    """Answer to /btc. The first call per H1 bar is journaled in `btc` and tracked to its exit (silently)."""
+def status(now=None, tf="1h"):
+    """Answer to /btc [1h|4h] (no streak: streaks count the automatic daily signal only). The first call per bar and
+    timeframe is journaled in `btc` and tracked to its exit (silently)."""
     now = now or pd.Timestamp.now(tz="UTC")
-    out, c = make_call(now)
+    out, c = make_call(now, tf)
     con = db()
     con.execute("""insert or ignore into btc (bar, version, source, time, side, score, entry, sl, tp, risk, status, sent_at)
                    values (?,?,?,?,?,?,?,?,?,?,'open',?)""",
-                (c["bar"], CALL_VERSION, src(), str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], str(now)))
+                (c["bar"], CALL_VERSION[tf], src(), str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"],
+                 str(now)))
     con.commit()
-    out.insert(-1, remote_streak() or streak_text(con))
     con.close()
     return "\n".join(out)
 
@@ -223,7 +210,9 @@ def market(path):
     """Binance futures REST; if it answers 451/403 (blocked location, e.g. US cloud runners such as GitHub Actions),
     switch for the rest of the process to Binance spot public data (data-api.binance.vision, same kline format)."""
     global SPOT
-    if not SPOT:
+    for attempt in range(3):
+        if SPOT:
+            break
         try:
             with urllib.request.urlopen(f"{data.API}/{path}", timeout=30) as r:
                 return json.load(r)
@@ -232,6 +221,10 @@ def market(path):
                 raise
             SPOT = True
             print(f"[market] futures API {e.code}: using spot data", file=sys.stderr)
+        except OSError:  # connection reset / timeout: retry, then give up
+            if attempt == 2:
+                raise
+            time.sleep(1 + attempt)
     return data._get(f"{SPOT_API}/{path}")
 
 
@@ -299,13 +292,13 @@ def daily(con, now):
     if vn < t0 or con.execute("select 1 from daily where day=?", (day,)).fetchone():
         return
     if vn >= t0 + pd.Timedelta(hours=1):
-        con.execute("insert into daily (day, time, status, version) values (?,?,'missed',?)", (day, str(now), CALL_VERSION))
+        con.execute("insert into daily (day, time, status, version) values (?,?,'missed',?)", (day, str(now), DAILY_VERSION))
         con.commit()
         return
-    out, c = make_call(now)
+    out, c = make_call(now, DAILY_TF, DAILY_TP_R)
     cur = con.execute("""insert into daily (day, time, side, score, entry, sl, tp, risk, status, version, source)
                          values (?,?,?,?,?,?,?,?,'open',?,?)""",
-                      (day, str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], CALL_VERSION, src()))
+                      (day, str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], DAILY_VERSION, src()))
     con.commit()
     send_logged(con, "daily", cur.lastrowid, "\n".join([f"⏰ {DAILY_AT} · " + out[0], *out[1:-1], streak_text(con), out[-1]]))
 
@@ -315,10 +308,14 @@ def track(con, now, table):
     Sends the result for sig and daily; /btc journal trades (btc) close silently."""
     for row in con.execute(f"select * from {table} where status='open'").fetchall():
         if table == "sig":
-            start, hold = pd.Timestamp(row["bar"]) + pd.Timedelta(row["tf"]) + M, TFS[row["tf"]]
+            start = pd.Timestamp(row["bar"]) + pd.Timedelta(row["tf"]) + M
+            deadline = start + pd.Timedelta(minutes=TFS[row["tf"]])
         else:  # entry at the live price when sent: track from the next full minute
-            start, hold = pd.Timestamp(row["time"]).floor("min") + M, 24 * 60
-        deadline = start + pd.Timedelta(minutes=hold)
+            start = pd.Timestamp(row["time"]).floor("min") + M
+            if table == "daily" and row["version"] == DAILY_VERSION:  # closed at DAILY_CLOSE VN on its own day
+                deadline = pd.Timestamp(row["day"], tz="UTC") + pd.Timedelta(DAILY_CLOSE + ":00") - VN
+            else:  # /btc journal: 24 h for 1h calls, 72 h for 4h calls (and older daily rows: 24 h)
+                deadline = start + pd.Timedelta(hours=72 if row["version"] == CALL_VERSION["4h"] else 24)
         if now < start + M:
             continue
         hit = exit_check(m1_range(start, min(now.floor("min"), deadline)), row["side"], row["sl"], row["tp"], deadline)
@@ -332,10 +329,11 @@ def track(con, now, table):
         con.commit()
         side = "LONG" if row["side"] == 1 else "SHORT"
         if table == "sig":
-            send(f"{'✅' if Rn > 0 else '❌'} Đóng #{row['id']} {row['tf'].upper()} {side}: {reason} {fmt(px)} · {Rn:+.2f}R")
+            send(f"{'✅' if Rn > 0 else '❌'} {row['tf'].upper()} {side}: {reason} · {Rn:+.2f}R")
         elif table == "daily":
-            send(f"{'✅' if Rn > 0 else '❌'} {DAILY_AT} ngày {row['day'][8:]}/{row['day'][5:7]} {side} {row['score']}/10: "
-                 f"{reason} {fmt(px)} · {Rn:+.2f}R\n{streak_text(con)}")
+            icon = "⏹" if reason == "hết giờ" else "✅" if Rn > 0 else "❌"
+            label = f"đóng {DAILY_CLOSE}" if reason == "hết giờ" else reason
+            send(f"{icon} {DAILY_AT} {row['day'][8:]}/{row['day'][5:7]} {side}: {label} · {Rn:+.2f}R\n{streak_text(con)}")
 
 
 def tick(now=None):
@@ -404,7 +402,7 @@ if __name__ == "__main__":
     elif cmd == "cron":
         cron()
     elif cmd == "status":
-        print(status())
+        print(status(tf=sys.argv[2] if len(sys.argv) > 2 else "1h"))
     elif cmd == "loop":
         chat, offset, next_tick = os.environ.get("TELEGRAM_CHAT_ID"), 0, 0.0
         print("bot chạy: tín hiệu mỗi phút, gõ /btc trong Telegram để xem trạng thái. Ctrl+C để dừng.")
@@ -415,8 +413,9 @@ if __name__ == "__main__":
                     next_tick = time.time() - time.time() % 60 + 65  # 5 s after the next minute
                 for u in updates(offset, max(1, int(next_tick - time.time()))):  # waits here, answers /btc at once
                     offset = u["update_id"] + 1
-                    if is_btc(u, chat, time.time()):
-                        send(status())
+                    tf = btc_tf(u, chat, time.time())
+                    if tf:
+                        send(status(tf=tf))
             except KeyboardInterrupt:
                 raise
             except Exception:  # network blip, bad reply or a bug: log it and keep the bot alive
