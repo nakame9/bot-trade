@@ -46,17 +46,27 @@ def test_truncate():
 
 
 def test_message():
+    """Automatic H1/H4 signal: short, 4 lines, reasons only for the components that count."""
     from bot import message
     r = pd.Series({"close": 97450.0, "pd_high": 97200.0, "pd_low": 95000.0, "d1_close": 96000.0, "d1_ema200": 80000.0,
                    "h4_slope": 1.0, "swing_high": 99999.0, "swing_low": 90000.0, "rsi": 62.0, "vol_x": 1.8, "taker": 0.58,
                    "atr_rel": 1.1, "funding": 0.0001, "trend_d1": True, "trend_h4": True, "room": False, "momentum": True,
-                   "volume": True, "flow": True})
-    msg = message({"tf": "1h", "side": 1, "entry": 97450.0, "sl": 96300.0, "tp": 99750.0, "score": 5, "grade": "A",
-                   "row": r, "time": pd.Timestamp("2026-11-29 07:00", tz="UTC")})
-    lines = msg.split("\n")
-    assert lines[0] == "[PAPER] 🟢 LONG BTCUSDT Perp · 1H · Hạng A (5/6)"
-    assert lines[1:4] == ["Entry: 97,450.0", "SL: 96,300.0", "TP: 99,750.0  (R:R 1:2)"]
-    assert "vượt đỉnh hôm trước 97,200.0" in lines[5] and "⬜ Key level" in msg and "29/11 14:00 giờ VN" in lines[-1]
+                   "volume": True, "flow": False})
+    lines = message({"tf": "1h", "side": 1, "entry": 97450.0, "sl": 96300.0, "tp": 99750.0, "score": 5, "grade": "A",
+                     "row": r}).split(chr(10))
+    assert lines == ["🟢 LONG BTCUSDT · 1H · Hạng A 5/6", "Entry 97,450 · SL 96,300 · TP 99,750",
+                     "Lý do: phá đỉnh hôm qua 97,200 · D1 tăng · H4 tăng · RSI 62 · vol 1.8×",
+                     "📝 Paper · chưa có lợi thế đã kiểm định"], lines
+
+
+def test_r_net():
+    """Paper R after costs matches core.outcomes' formula: a 2R TP nets less than 2R, a flat exit is negative."""
+    from bot import r_net
+    import core
+    e, risk = 100.0, 1.0
+    E, X = e * (1 + core.SLIP), 102 * (1 - core.SLIP)
+    assert abs(r_net(1, e, 102, risk) - (X - E - core.FEE * (E + X))) < 1e-12
+    assert 1.8 < r_net(1, e, 102, risk) < 2 and r_net(-1, e, e, risk) < 0
 
 
 def test_exit_check():
@@ -113,11 +123,13 @@ def test_streaks():
 
 
 def test_daily():
-    """One 09:30 VN signal per VN day: not before 09:30, not twice; tracked to TP and counted in the streak."""
+    """One 09:30 VN signal per VN day: not before 09:30, not twice, 'missed' when the hour passes without it;
+    tracked to TP from its own entry minute and counted in the streak."""
     import bot
     bot.DB, sent = ":memory:", []
-    bot.send = sent.append
-    bot.make_call = lambda now: (["call"], {"side": 1, "score": 7, "entry": 100.0, "sl": 99.0, "tp": 102.0, "risk": 1.0})
+    bot.send = lambda t: sent.append(t) or True
+    call = ["🟢 LONG BTCUSDT · 7/10", "Entry 100 · SL 99 · TP 102", "Lý do: D1 tăng", "Lịch sử 7/10: …", "📝 Paper"]
+    bot.make_call = lambda now: (call, {"side": 1, "score": 7, "entry": 100.0, "sl": 99.0, "tp": 102.0, "risk": 1.0})
     con = bot.db()
     utc = lambda vn: pd.Timestamp(vn, tz="UTC") - bot.VN
     bot.daily(con, utc("2026-12-01 09:29"))
@@ -125,15 +137,36 @@ def test_daily():
     bot.daily(con, utc("2026-12-01 09:30"))
     bot.daily(con, utc("2026-12-01 10:29"))
     bot.daily(con, utc("2026-12-01 10:30"))  # after the hour: nothing (already sent anyway)
-    assert len(sent) == 1 and sent[0].startswith("⏰ SIGNAL 09:30") and "chưa có lệnh" in sent[0]
+    assert len(sent) == 1 and sent[0].startswith("⏰ 09:30 · 🟢 LONG") and "chưa có lệnh đóng" in sent[0], sent
+    assert con.execute("select sent_at from daily").fetchone()[0]  # stamped: Telegram said ok
     mi = pd.date_range(utc("2026-12-01 09:31"), periods=30, freq="1min", tz="UTC")
     m1 = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=mi)
     m1.iloc[10, m1.columns.get_loc("high")] = 102.5
-    bot.klines = lambda interval, n, end_ms=None: m1
+    asked = []
+    bot.m1_range = lambda a, b: asked.append((a, b)) or m1[(m1.index >= a) & (m1.index < b)]
     bot.track(con, utc("2026-12-01 10:01"), "daily")
-    assert "TP tại 102.0 (+2.00R)" in sent[1] and "thắng 1" in sent[1] and "1W-0L" in sent[1], sent[1]
-    bot.daily(con, utc("2026-12-02 09:45"))
-    assert len(sent) == 3 and "Chuỗi hiện tại: thắng 1" in sent[2]
+    assert asked[0][0] == utc("2026-12-01 09:31")  # read from the entry minute, not "the last n minutes"
+    assert "TP 102 · +1.8" in sent[1] and "thắng 1" in sent[1] and "1W-0L" in sent[1], sent[1]
+    bot.daily(con, utc("2026-12-03 11:00"))  # 2 Dec never ran, 3 Dec ran after the window
+    assert len(sent) == 2 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
+
+
+def test_track_after_outage():
+    """Bot off for 3 days: the M1 window is read from the entry minute up to the deadline and the trade closes on time
+    (the old tracker read the last 1,441 minutes, all after the deadline, and crashed)."""
+    import bot
+    bot.DB, sent = ":memory:", []
+    bot.send = lambda t: sent.append(t) or True
+    con = bot.db()
+    t0 = pd.Timestamp("2026-12-01 02:30", tz="UTC")
+    con.execute("insert into daily (day, time, side, score, entry, sl, tp, risk, status) values ('2026-12-01',?,1,7,100,99,102,1,'open')",
+                (str(t0),))
+    mi = pd.date_range(t0, periods=4 * 1440, freq="1min", tz="UTC")
+    m1 = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.2}, index=mi)
+    bot.m1_range = lambda a, b: m1[(m1.index >= a) & (m1.index < b)]
+    bot.track(con, t0 + pd.Timedelta(days=3), "daily")
+    row = con.execute("select status, exit_reason, exit_time from daily").fetchone()
+    assert row[0] == "closed" and row[1] == "hết giờ" and row[2] == str(t0 + pd.Timedelta(minutes=1) + pd.Timedelta(hours=24))
 
 
 if __name__ == "__main__":
@@ -141,9 +174,11 @@ if __name__ == "__main__":
     test_outcomes()
     test_truncate()
     test_message()
+    test_r_net()
     test_exit_check()
     test_no_duplicate()
     test_is_btc()
     test_streaks()
     test_daily()
+    test_track_after_outage()
     print("ok")
