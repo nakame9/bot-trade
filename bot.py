@@ -330,6 +330,9 @@ def tick(now=None):
 def cron(now=None):
     """Scheduled run (GitHub Actions every 15 min): close open daily calls, then send today's DAILY_AT call if due."""
     now = now or pd.Timestamp.now(tz="UTC")
+    if not (os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID")):
+        sys.exit("[cron] thiếu TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID (GitHub: Settings > Secrets > Actions): không chạy, "
+                 "để không đóng lệnh mà không gửi được tin")
     con = db()
     track(con, now, "daily")  # close yesterday's daily call before today's is sent
     daily(con, now)
