@@ -474,6 +474,8 @@ if __name__ == "__main__":
             try:
                 if time.time() >= next_tick:
                     tick()
+                    import us
+                    us.tick(send)  # US #D1 dry run: 10:31 ET message, 12:30 ET bid/ask log (data/us/dryrun.csv)
                     next_tick = time.time() - time.time() % 60 + 65  # 5 s after the next minute
                 for u in updates(offset, max(1, int(next_tick - time.time()))):  # waits here, answers /btc at once
                     offset = u["update_id"] + 1
