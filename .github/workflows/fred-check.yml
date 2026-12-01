@@ -1,0 +1,36 @@
+# Look #G2 data check (discussion_log_18_gold.md): can a GitHub runner read DFII10 (FRED, as of the last finished
+# Chicago day) at the gold bot's decision time? Runs Mon-Fri 09:20 VN; a failed run = a failed day. Needs secret FRED_API_KEY.
+# Remove after 5 consecutive publication days pass.
+name: fred-check
+
+on:
+  schedule:
+    - cron: "20 2 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read DFII10
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        shell: python
+        run: |
+          import datetime as dt, json, os, sys, urllib.parse, urllib.request, zoneinfo
+          key = os.environ.get("FRED_API_KEY") or sys.exit("secret FRED_API_KEY missing")
+          now = dt.datetime.now(dt.timezone.utc)
+          v = (now.astimezone(zoneinfo.ZoneInfo("America/Chicago")).date() - dt.timedelta(days=1)).isoformat()
+          q = urllib.parse.urlencode({"series_id": "DFII10", "api_key": key, "file_type": "json", "realtime_start": v,
+                                      "realtime_end": v, "observation_start": (now.date() - dt.timedelta(days=20)).isoformat()})
+          obs = [o for o in json.load(urllib.request.urlopen("https://api.stlouisfed.org/fred/series/observations?" + q,
+                                                             timeout=60))["observations"] if o["value"] != "."]
+          print(f"now {now:%Y-%m-%d %H:%M} UTC, vintage {v}, numeric obs {len(obs)}, last 5:",
+                [(o["date"], o["value"]) for o in obs[-5:]])
+          age = (dt.date.fromisoformat(v) - dt.date.fromisoformat(obs[-1]["date"])).days
+          if len(obs) < 5 or age > 7:
+              sys.exit(f"not enough data: {len(obs)} obs, newest {age} days old")
