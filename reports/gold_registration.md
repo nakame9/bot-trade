@@ -43,7 +43,18 @@ Code: gold.py (`python gold.py check` self-check; `python gold.py dev` runs once
 - Holdout: >= 100 filled trades; expectancy > 0; R/day > LONG control on the same days. Reported, not a gate:
   PAXG-XAU R/day difference on the same days with a weekly block bootstrap interval.
 - Forward (paper bot): read at the 200th filled trade or month 18 with the dev gates; short of trades -> "not enough
-  evidence". The bot logs XAU bookTicker at send and at fill.
+  evidence".
+
+## Forward bot (step 3, only if a rule passes the holdout)
+- The bot only sends signals; the user trades XAUUSDT perp. Binance Futures blocks GitHub runners (HTTP 451), so the
+  bot on GitHub computes the side, ATR and levels from PAXGUSDT spot (data-api.binance.vision) and DFII10 (FRED API,
+  secret FRED_API_KEY).
+- PAXG is not XAU: on XAU M1 2025-12 to 2026-11, PAXG/XAU-1 at 02:30 UTC had |median| 0.19% (sd 0.25%), and moved by
+  a median 0.12% (90th pct 0.28%) between 02:30 and 16:30 UTC, against a typical SL distance of 0.86%. So the message
+  gives SL and TP as distances from the entry (in $ and %), with the PAXG price as a reference only; the user applies
+  them to the XAU price at entry.
+- The journal (fill, TP/SL, 23:30 close, R after XAU costs) runs on PAXG prices and is approximate. When XAU data is
+  available (PC download), the forward report also gives the same trades re-simulated on XAU and the difference.
 
 ## Stop
 A look failing dev, or the candidate failing the holdout, ends the gold research. No new looks.
