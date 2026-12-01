@@ -1,10 +1,15 @@
 """Gold looks #G1 (20-session momentum) and #G2 (DFII10 5-obs change), plan in discussion_log_18_gold.md,
 rules in reports/gold_registration.md. Daily 09:30 VN (02:30 UTC) limit, Mon-Fri, close 23:30 VN (16:30 UTC).
   python gold.py check   self-check on synthetic data (no market data)
+  python gold.py live    what /gold answers now (today's #G1/#G2 sides, not validated)
   python gold.py dev     the single dev run on PAXG spot -> reports/gold_dev.md (refused unless the registration is
                          locked and no dev report exists)"""
 import json
+import os
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import numpy as np
@@ -172,6 +177,63 @@ def dev():
     print("\n".join(lines))
 
 
+def h1_live(now):
+    """Closed H1 bars of XAUUSDT perp (last ~41 days); PAXGUSDT spot if Binance Futures is blocked (GitHub: 451)."""
+    for url, name in ((f"{data.API}/klines?symbol=XAUUSDT&interval=1h&limit=1000", "XAUUSDT"),
+                      ("https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval=1h&limit=1000", "PAXG spot")):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                rows = json.load(r)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code not in (403, 451):
+                raise
+    df = pd.DataFrame(rows, columns=data.COLS)
+    df.index = pd.to_datetime(df.open_time, unit="ms", utc=True)
+    df = df[df.close_time < now.timestamp() * 1000][["open", "high", "low", "close", "volume"]].astype(float)
+    return df, name
+
+
+def dfii10(day):
+    """DFII10 observations as of the vintage #G2 uses for `day` (FRED API, key in FRED_API_KEY)."""
+    V = (pd.Timestamp((day + T_DEC).tz_convert("America/Chicago").date()) - pd.Timedelta(days=1)).date().isoformat()
+    q = urllib.parse.urlencode({"series_id": "DFII10", "api_key": os.environ["FRED_API_KEY"], "file_type": "json",
+                                "realtime_start": V, "realtime_end": V,
+                                "observation_start": (day - pd.Timedelta(days=30)).date().isoformat()})
+    with urllib.request.urlopen("https://api.stlouisfed.org/fred/series/observations?" + q, timeout=60) as r:
+        return json.load(r)["observations"]
+
+
+def live(now=None):
+    """/gold: today's #G1 and #G2 sides with SL/TP as distances (the user trades XAU). Not validated: the dev run has
+    not happened (reports/gold_registration.md)."""
+    now = now or pd.Timestamp.now(tz="UTC")
+    day = (now - pd.Timedelta(hours=2)).normalize()  # the session whose 02:00 UTC close is known
+    while day.dayofweek >= 5:
+        day -= pd.Timedelta(days=1)
+    h1, name = h1_live(now)
+    days = sessions(day - pd.Timedelta(days=35), day + pd.Timedelta(days=1))
+    g1 = side_g1(h1, days).get(day, 0)
+    c = h1.close.reindex(days + core.H)
+    mom = c.iloc[-1] / c.iloc[-1 - LOOKBACK] - 1 if len(c) > LOOKBACK else float("nan")
+    lines = [f"🟡 GOLD · {name} · phiên {day:%d/%m} · chưa kiểm định"]
+    arrow = {1: "🟢 LONG", -1: "🔴 SHORT", 0: "⚪ đứng ngoài"}
+    lines.append(f"#G1 momentum 20 phiên ({mom:+.1%}): {arrow[g1]}")
+    try:
+        obs = dfii10(day)
+        g2 = side_g2(obs, pd.DatetimeIndex([day])).iloc[0]
+        v = [float(o["value"]) for o in obs if o["value"] != "."][-5:]
+        lines.append(f"#G2 lợi suất thực 10 năm ({v[0]:.2f} → {v[-1]:.2f}): {arrow[g2]}")
+    except (KeyError, OSError, IndexError) as e:  # no key / FRED down: G1 still useful
+        lines.append(f"#G2 lợi suất thực: không lấy được dữ liệu ({type(e).__name__})")
+    a = atr_h4(h1)
+    risk = SL_ATR * a.iloc[a.index.searchsorted(day + T_DEC, "right") - 1]
+    px = h1.close.iloc[-1]
+    lines += [f"Giá {px:,.0f} · SL {risk:,.0f} $ ({risk / px:.2%}) · TP {TP_R * risk:,.0f} $ ({TP_R:g}R) tính từ giá vào",
+              "⚠️ Đây không phải lời khuyên đầu tư"]
+    return "\n".join(lines)
+
+
 def check():
     """Synthetic self-check of the limit fill, SL-first, TP through one tick, time exit, funding and costs."""
     day = pd.Timestamp("2026-06-01", tz="UTC")  # Monday
@@ -209,4 +271,4 @@ def check():
 
 
 if __name__ == "__main__":
-    {"check": check, "dev": dev}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()
+    {"check": check, "dev": dev, "live": lambda: print(live())}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: print(__doc__))()

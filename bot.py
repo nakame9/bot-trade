@@ -3,7 +3,7 @@ Needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the environment.
   python bot.py test        send one sample message
   python bot.py tick        one check of the H1/H4 signals (every minute)
   python bot.py cron        daily DAILY_AT signal + its tracking (GitHub Actions, .github/workflows/signal.yml)
-  python bot.py loop        H1/H4 signals every minute and answer /btc (the daily signal runs in cron)
+  python bot.py loop        H1/H4 signals every minute and answer /btc, /gold (the daily signal runs in cron)
   python bot.py status [4h] print what /btc [1h|4h] would answer"""
 import json
 import os
@@ -132,13 +132,20 @@ def updates(offset, timeout):
         return json.load(r)["result"]
 
 
-def btc_tf(update, chat, now_s):
-    """Timeframe asked by a fresh /btc from the owner chat: "/btc" or "/btc 1h" -> "1h", "/btc 4h" (or h4, 4) -> "4h".
-    None for anything else; other chats are ignored (only the owner gets answers)."""
+def command(update, chat, now_s):
+    """Words of a fresh command from the owner chat ("/btc@bot 4h" -> ["/btc", "4h"]), else None: other chats are
+    ignored (only the owner gets answers) and stale commands queued while the bot was off are skipped."""
     m = update.get("message") or {}
     words = (m.get("text") or "").lower().split()
-    if (not words or words[0].split("@")[0] != "/btc" or str(m.get("chat", {}).get("id")) != str(chat)
-            or now_s - m.get("date", 0) >= 120):  # skip stale commands queued while the bot was off
+    if not words or str(m.get("chat", {}).get("id")) != str(chat) or now_s - m.get("date", 0) >= 120:
+        return None
+    return [words[0].split("@")[0]] + words[1:]
+
+
+def btc_tf(update, chat, now_s):
+    """Timeframe asked by a fresh /btc from the owner chat: "/btc" or "/btc 1h" -> "1h", "/btc 4h" (or h4, 4) -> "4h"."""
+    words = command(update, chat, now_s)
+    if not words or words[0] != "/btc":
         return None
     return "4h" if len(words) > 1 and "4" in words[1] else "1h"
 
@@ -473,6 +480,9 @@ if __name__ == "__main__":
                     tf = btc_tf(u, chat, time.time())
                     if tf:
                         send(status(tf=tf))
+                    elif (command(u, chat, time.time()) or [""])[0] == "/gold":
+                        import gold
+                        send(gold.live())
             except KeyboardInterrupt:
                 raise
             except Exception:  # network blip, bad reply or a bug: log it and keep the bot alive
