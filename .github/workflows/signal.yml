@@ -5,7 +5,10 @@ name: signal
 
 on:
   schedule:
-    - cron: "*/15 * * * *"   # GitHub may start scheduled runs late; bot.py sends the daily call any time in 09:30-10:29 VN
+    # 3 runs a day (VN = UTC+7). GitHub may start them late; bot.py catches up from M1 history:
+    - cron: "30 2 * * *"    # 09:30 VN: send the daily call (any time in 09:30-10:29 VN)
+    - cron: "31 3 * * *"    # 10:31 VN: limit filled or not (60 min), a message either way
+    - cron: "31 16 * * *"   # 23:31 VN: TP / SL / 23:30 close, P&L, streak
   workflow_dispatch:
 
 concurrency:

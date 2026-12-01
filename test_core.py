@@ -151,9 +151,10 @@ def test_daily():
     assert asked[0][0] == utc("2026-12-01 09:31")  # read from the entry minute, not "the last n minutes"
     # limit filled in the 09:31 minute (low 99.5 < 100); TP 102 at 09:41; maker in and out: 2 - 0.0002*(100+102)
     assert con.execute("select entry_at from daily").fetchone()[0] == str(utc("2026-12-01 09:31"))
-    assert sent[1].startswith("✅ 09:30 01/12 LONG: TP · +1.96R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +1.96R" in sent[1], sent[1]
+    assert sent[1] == "🎯 09:30 01/12 LONG: lệnh limit 100 đã khớp lúc 09:31, chờ TP/SL đến 23:30", sent[1]
+    assert sent[2].startswith("✅ 09:30 01/12 LONG: TP · +1.96R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +1.96R" in sent[2], sent[2]
     bot.daily(con, utc("2026-12-03 11:00"))  # 2 Dec never ran, 3 Dec ran after the window
-    assert len(sent) == 2 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
+    assert len(sent) == 3 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
 
 
 def test_daily_close_2330():
@@ -174,7 +175,7 @@ def test_daily_close_2330():
         bot.track(con, utc(day + " 23:45"), "daily")
     rows = con.execute("select exit_reason, exit_time from daily order by id").fetchall()
     assert rows[0][0] == "TP" and rows[1][0] == "hết giờ" and rows[1][1] == str(utc("2026-12-02 23:30")), rows
-    assert sent[1].startswith("⏹ 09:30 02/12 LONG: đóng 23:30 · +0.31R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +2.27R" in sent[1], sent
+    assert sent[3].startswith("⏹ 09:30 02/12 LONG: đóng 23:30 · +0.31R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +2.27R" in sent[3], sent
 
 
 def test_daily_limit_expires():

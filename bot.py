@@ -333,7 +333,7 @@ def daily(con, now):
 
 
 def fill_pending(con, now, row):
-    """A pending daily limit: filled -> 'open' with entry_at; expired after LIMIT_LIFE -> 'expired' (no trade, not in
+    """A pending daily limit: filled -> 'open' with entry_at and a notice; expired after LIMIT_LIFE -> 'expired' (no trade, not in
     the streak or the P&L). Returns the fill minute or None."""
     start = pd.Timestamp(row["time"]).floor("min") + M
     end = start + LIMIT_LIFE
@@ -341,6 +341,9 @@ def fill_pending(con, now, row):
     if t is not None:
         con.execute("update daily set status='open', entry_at=? where id=?", (str(t), row["id"]))
         con.commit()
+        side = "LONG" if row["side"] == 1 else "SHORT"
+        send(f"🎯 {DAILY_AT} {row['day'][8:]}/{row['day'][5:7]} {side}: lệnh limit {fmt(row['entry'])} đã khớp lúc "
+             f"{(t + VN):%H:%M}, chờ TP/SL đến {DAILY_CLOSE}")
         return t
     if now.floor("min") >= end:
         con.execute("update daily set status='expired' where id=?", (row["id"],))
@@ -427,7 +430,7 @@ def tick(now=None):
 
 
 def cron(now=None):
-    """Scheduled run (GitHub Actions every 15 min): close open daily calls, then send today's DAILY_AT call if due."""
+    """Scheduled run (GitHub Actions 09:30, 10:31, 23:31 VN): close open daily calls, then send today's DAILY_AT call if due."""
     now = now or pd.Timestamp.now(tz="UTC")
     if not (os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID")):
         sys.exit("[cron] thiếu TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID (GitHub: Settings > Secrets > Actions): không chạy, "

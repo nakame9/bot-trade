@@ -9,7 +9,7 @@ below). Not financial advice.
 | Where | What | How |
 |---|---|---|
 | Your PC (Windows Task Scheduler task `bottrade-bot`, at logon) | `/btc` or `/btc 1h`, `/btc 4h` in Telegram; automatic H1/H4 signals | `start_bot.ps1` -> `python bot.py loop` |
-| GitHub Actions `signal` (every 15 min) | Daily signal at 09:30 VN, tracked to TP / SL / 23:30 VN close, win/loss streak | `python bot.py cron`, state on branch `bot-state` |
+| GitHub Actions `signal` (09:30, 10:31, 23:31 VN) | Daily signal at 09:30 VN, tracked to TP / SL / 23:30 VN close, win/loss streak | `python bot.py cron`, state on branch `bot-state` |
 | GitHub Actions `collect` (daily 10:20 VN) | Copy of Binance public futures data: 5-min open interest, long/short ratios, taker ratio (from 2020-09), funding | `python collect.py`, files on branch `market-data` |
 
 Binance Futures blocks GitHub runners (HTTP 451): on GitHub the bot falls back to Binance spot data (no funding).
