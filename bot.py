@@ -436,6 +436,25 @@ def tick(now=None):
     con.close()
 
 
+CRON_SLOTS = {(2, 36), (3, 37), (16, 37)}  # UTC, 6 min after each signal.yml cron
+
+
+def kick_cron(now=None):
+    """PC backup for GitHub's dropped schedules: if signal.yml has no run in the last 6 min, dispatch it.
+    Safe twice: runs queue (concurrency group) and every state change is stored once per day."""
+    now = now or pd.Timestamp.now(tz="UTC")
+    if (now.hour, now.minute) not in CRON_SLOTS:
+        return False
+    import subprocess
+    last = subprocess.run(["gh", "run", "list", "--workflow", "signal.yml", "--limit", "1", "--json", "createdAt",
+                           "--jq", ".[0].createdAt"], capture_output=True, text=True, timeout=60).stdout.strip()
+    if last and now - pd.Timestamp(last) < pd.Timedelta("6min"):
+        return False
+    subprocess.run(["gh", "workflow", "run", "signal.yml", "--ref", "main"], timeout=60, check=True)
+    print(f"[kick_cron] {now:%H:%M} UTC: no signal run since {last or '-'}, dispatched")
+    return True
+
+
 def cron(now=None):
     """Scheduled run (GitHub Actions 09:30, 10:31, 23:31 VN): close open daily calls, then send today's DAILY_AT call if due."""
     now = now or pd.Timestamp.now(tz="UTC")
@@ -474,6 +493,7 @@ if __name__ == "__main__":
             try:
                 if time.time() >= next_tick:
                     tick()
+                    kick_cron()
                     import us
                     us.tick(send)  # US #D1 dry run: 10:31 ET message, 12:30 ET bid/ask log (data/us/dryrun.csv)
                     next_tick = time.time() - time.time() % 60 + 65  # 5 s after the next minute
