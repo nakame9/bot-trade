@@ -23,6 +23,7 @@ import signals as sg
 SYMBOL = "BTCUSDT"
 TFS = {"1h": 24 * 60, "4h": 72 * 60}  # timeframe -> max hold (minutes), same as backtest.py
 DAILY_AT = "09:30"  # VN time of the automatic daily signal; sent within the following hour
+RESULTS = "Kết quả luật này: dev limit #28 −0,021R/lệnh; holdout daily market −0,041R/lệnh (âm sau phí)"
 DAILY_CLOSE = "23:30"  # VN time: an open daily trade is closed here (P&L only, not a win or a loss)
 # Daily signal = best backtest found (look #28, reports/look28_dev.md): H4 score side, TP 1.5R, limit entry at the price
 # when sent, valid 60 min, filled only when price trades through it; still negative on dev (-0.021R/day)
@@ -329,6 +330,8 @@ def daily(con, now):
     if vn >= t0 + pd.Timedelta(hours=1):
         con.execute("insert into daily (day, time, status, version) values (?,?,'missed',?)", (day, str(now), DAILY_VERSION))
         con.commit()
+        send(f"⚠️ {DAILY_AT} {day[8:]}/{day[5:7]}: không có tín hiệu, bot chạy lúc {vn:%H:%M} (quá khung "
+             f"{DAILY_AT}-{(t0 + pd.Timedelta(minutes=59)):%H:%M}), ngày bị bỏ")
         return
     out, c = make_call(now, DAILY_TF, DAILY_TP_R)
     cur = con.execute("""insert into daily (day, time, side, score, entry, sl, tp, risk, status, version, source)
@@ -336,7 +339,7 @@ def daily(con, now):
                       (day, str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], DAILY_VERSION, src()))
     con.commit()
     entry = f"Entry limit {fmt(c['entry'])} ({int(LIMIT_LIFE / pd.Timedelta(minutes=1))} phút) · SL {fmt(c['sl'])} · TP {fmt(c['tp'])}"
-    send_logged(con, "daily", cur.lastrowid, "\n".join([f"⏰ {DAILY_AT} · " + out[0], entry, *out[2:-1], streak_text(con), out[-1]]))
+    send_logged(con, "daily", cur.lastrowid, "\n".join([f"⏰ {DAILY_AT} · " + out[0], entry, *out[2:-1], streak_text(con), RESULTS, out[-1]]))
 
 
 def fill_pending(con, now, row):

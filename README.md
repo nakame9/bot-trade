@@ -1,7 +1,7 @@
 # bot-trade
 
 Telegram signal bot for BTCUSDT (Binance USDⓈ-M perpetual), with the research behind it.
-**Paper only: it sends signals and tracks them, it places no orders. No rule has an edge after costs** (33 looks, see
+**Paper only: it sends signals and tracks them, it places no orders. No rule has an edge after costs** (34 looks, see
 below). Not financial advice.
 
 ## What runs
@@ -44,6 +44,7 @@ closed at TP or SL; 23:30 closes only add to the P&L.
 | 31 | SMC: H4 BOS bias + fresh H1 FVG | -0.024R (+0.002R without the bias) | `reports/look31_dev.md` |
 | 32 | Score v2: EMA 34/50/89/200, structure, PA, OI, ADX, CVD | -0.063R | `reports/look32_dev.md` |
 | 33 | Market structure HH/HL/LH/LL in the score | -0.032R | `reports/look33_dev.md` |
+| 34 | User's SD indicator (Pine as written), H4, one position, 24h | -0.076R over 889 trades, worse than the reverse side; fails 5/6. Last BTC look (discussion 20 stop rule) | `reports/look34_dev.md` |
 | holdout | Daily rule (market entry) on 2026 | -0.041R over 365 trades, matches dev | `reports/holdout_daily.md` |
 
 Costs are the main problem: gross about +0.03R per trade against 0.06R (H4) to 0.48R (M5) of fees and slippage.

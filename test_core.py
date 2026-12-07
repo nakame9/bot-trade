@@ -140,7 +140,7 @@ def test_daily():
     bot.daily(con, utc("2026-12-01 10:29"))
     bot.daily(con, utc("2026-12-01 10:30"))  # after the hour: nothing (already sent anyway)
     assert sent == ["⏰ 09:30 · 🟢 LONG BTCUSDT · 7/10\nEntry limit 100 (60 phút) · SL 99 · TP 102\nLý do: D1 tăng\n"
-                    "📈 Chuỗi: chưa có lệnh đóng\n⚠️ Đây không phải lời khuyên đầu tư"], sent
+                    "📈 Chuỗi: chưa có lệnh đóng\n" + bot.RESULTS + "\n⚠️ Đây không phải lời khuyên đầu tư"], sent
     assert con.execute("select sent_at from daily").fetchone()[0]  # stamped: Telegram said ok
     mi = pd.date_range(utc("2026-12-01 09:31"), periods=30, freq="1min", tz="UTC")
     m1 = pd.DataFrame({"open": 100.0, "high": 100.5, "low": 99.5, "close": 100.0}, index=mi)
@@ -154,7 +154,9 @@ def test_daily():
     assert sent[1] == "🎯 09:30 01/12 LONG: lệnh limit 100 đã khớp lúc 09:31, chờ TP/SL đến 23:30", sent[1]
     assert sent[2].startswith("✅ 09:30 01/12 LONG: TP · +1.96R") and "📈 Chuỗi: thắng 1 · 1W-0L · Lãi/lỗ +1.96R" in sent[2], sent[2]
     bot.daily(con, utc("2026-12-03 11:00"))  # 2 Dec never ran, 3 Dec ran after the window
-    assert len(sent) == 3 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
+    assert len(sent) == 4 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
+    assert sent[3] == "⚠️ 09:30 03/12: không có tín hiệu, bot chạy lúc 11:00 (quá khung 09:30-10:29), ngày bị bỏ", sent[3]
+    assert "dev limit #28" in sent[0], sent[0]
 
 
 def test_daily_close_2330():
