@@ -21,7 +21,7 @@ Secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` (user environment variables on
    volume vs its 20-bar mean, taker buy share, ATR14, funding, market structure (HH/HL/LH/LL on H4 and H1).
 2. `signals.points`: score each side 0-10: D1 trend 2, H4 trend 2, RSI 2, level 1, room to TP 1, volume 1, taker 1.
 3. `signals.call`: the side with the higher score (tie: D1 trend). There is no minimum score.
-4. `bot.make_call`: entry at the live price, SL 1.5 ATR of the timeframe, TP 2R (`/btc`) or 1.5R (daily).
+4. `bot.make_call`: entry at the live price, SL 1.5 ATR of the timeframe (daily: 2.0 ATR H4 since 2026-12-08), TP 2R (`/btc`) or 1.5R (daily).
    The daily 09:30 signal is a limit at that price, valid 60 min, filled only if traded through (look #28);
    unfilled days are skipped. Market structure is shown in the message but does not decide.
 
@@ -38,13 +38,15 @@ closed at TP or SL; 23:30 closes only add to the P&L.
 | /btc | 0-10 score on every H1 bar | every score 3-10 negative, PF < 1, corr(score, R) +0.01 | `reports/score_levels_dev.md`, `reports/gross_net_by_score.md` |
 | 27 | 0-10 score on H4 | +0.014R, fails 4/6 gates | `reports/look27_dev.md` |
 | daily | 09:30 rule, 2 timeframes x 4 TPs | best H4 TP 1.5R: -0.046R | `reports/daily_choice_dev.md` |
-| 28 | Limit entry for the daily rule | -0.021R, fails 4/6, **runs in the bot** (best found) | `reports/look28_dev.md` |
+| 28 | Limit entry for the daily rule | -0.021R, fails 4/6, ran in the bot until 2026-12-08 | `reports/look28_dev.md` |
 | 29 | Coinbase premium side | -0.055R | `reports/look29_dev.md` |
 | 30 | Fade the global long/short ratio | -0.026R | `reports/look30_dev.md` |
 | 31 | SMC: H4 BOS bias + fresh H1 FVG | -0.024R (+0.002R without the bias) | `reports/look31_dev.md` |
 | 32 | Score v2: EMA 34/50/89/200, structure, PA, OI, ADX, CVD | -0.063R | `reports/look32_dev.md` |
 | 33 | Market structure HH/HL/LH/LL in the score | -0.032R | `reports/look33_dev.md` |
 | 34 | User's SD indicator (Pine as written), H4, one position, 24h | -0.076R over 889 trades, worse than the reverse side; fails 5/6. Last BTC look (discussion 20 stop rule) | `reports/look34_dev.md` |
+| exits | 24 SL/TP/breakeven exits for the daily rule on BTC dev; pick SL 2.0 ATR TP 1.5R | -0.016R (bot -0.021R); **runs in the bot** | `reports/blind_search_btc.md` |
+| blind | Daily rule on ETH/SOL/BNB (never used): bot exit vs pick | pooled -0.009R vs -0.003R, fails | `reports/blind_test.md` |
 | holdout | Daily rule (market entry) on 2026 | -0.041R over 365 trades, matches dev | `reports/holdout_daily.md` |
 
 Costs are the main problem: gross about +0.03R per trade against 0.06R (H4) to 0.48R (M5) of fees and slippage.

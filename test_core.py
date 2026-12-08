@@ -156,7 +156,7 @@ def test_daily():
     bot.daily(con, utc("2026-12-03 11:00"))  # 2 Dec never ran, 3 Dec ran after the window
     assert len(sent) == 4 and con.execute("select status from daily where day='2026-12-03'").fetchone()[0] == "missed"
     assert sent[3] == "⚠️ 09:30 03/12: không có tín hiệu, bot chạy lúc 11:00 (quá khung 09:30-10:29), ngày bị bỏ", sent[3]
-    assert "dev limit #28" in sent[0], sent[0]
+    assert bot.RESULTS in sent[0], sent[0]
 
 
 def test_daily_close_2330():

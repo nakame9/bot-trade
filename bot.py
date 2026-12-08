@@ -23,12 +23,16 @@ import signals as sg
 SYMBOL = "BTCUSDT"
 TFS = {"1h": 24 * 60, "4h": 72 * 60}  # timeframe -> max hold (minutes), same as backtest.py
 DAILY_AT = "09:30"  # VN time of the automatic daily signal; sent within the following hour
-RESULTS = "Kết quả luật này: dev limit #28 −0,021R/lệnh; holdout daily market −0,041R/lệnh (âm sau phí)"
+RESULTS = ("Kết quả luật này (SL 2 ATR): BTC dev −0,016R/lệnh; test mù ETH/SOL/BNB gộp −0,003R/lệnh "
+           "(âm sau phí, reports/blind_test.md)")
 DAILY_CLOSE = "23:30"  # VN time: an open daily trade is closed here (P&L only, not a win or a loss)
 # Daily signal = best backtest found (look #28, reports/look28_dev.md): H4 score side, TP 1.5R, limit entry at the price
 # when sent, valid 60 min, filled only when price trades through it; still negative on dev (-0.021R/day)
-DAILY_TF, DAILY_TP_R, DAILY_VERSION = "4h", 1.5, "daily-h4-1.5R-limit-v1"
-DAILY_2330 = {"daily-h4-1.5R-v1", DAILY_VERSION}  # versions closed at DAILY_CLOSE
+# SL 2.0 ATR from 2026-12-08: least loss of 24 exits on BTC dev, and less loss than 1.5 ATR on ETH/SOL/BNB in the
+# blind test (reports/blind_search_btc.md, reports/blind_test.md); still negative after costs.
+DAILY_TF, DAILY_TP_R, DAILY_SL_ATR, DAILY_VERSION = "4h", 1.5, 2.0, "daily-h4-1.5R-limit-sl2-v2"
+DAILY_LIMIT = {"daily-h4-1.5R-limit-v1", DAILY_VERSION}  # limit-entry versions (tracked from the fill minute)
+DAILY_2330 = {"daily-h4-1.5R-v1", *DAILY_LIMIT}  # versions closed at DAILY_CLOSE
 LIMIT_LIFE = pd.Timedelta(minutes=60)
 MAKER = 0.0002  # assumed Binance USDⓈ-M VIP0 maker fee (taker = core.FEE)
 CALL_VERSION = {"1h": "call10-v1", "4h": "call10-h4-v1"}  # /btc 1h, /btc 4h
@@ -178,15 +182,15 @@ def streak_text(con):
     return f"📈 Chuỗi: {cur} · {s['wins']}W-{s['losses']}L · Lãi/lỗ {pnl:+.2f}R"
 
 
-def make_call(now, tf="1h", tp_r=sg.TP_R):
+def make_call(now, tf="1h", tp_r=sg.TP_R, sl_atr=sg.SL_ATR):
     """Always one trade: side with the higher 0-10 score on the last closed bar of `tf` (features and ATR on that
-    timeframe), entry at the live price, SL 1.5 ATR, TP tp_r R. Returns (short message lines, trade dict)."""
+    timeframe), entry at the live price, SL sl_atr ATR, TP tp_r R. Returns (short message lines, trade dict)."""
     px = float(market(f"ticker/price?symbol={SYMBOL}")["price"])
     h1, fund = klines("1h", 5500), funding_now()
     f = sg.features(h1, fund, tf)
     side, score, pts, *_ = sg.call(f)
     d, s, p = int(side.iloc[-1]), int(score.iloc[-1]), pts.iloc[-1]
-    risk = sg.SL_ATR * f.atr.iloc[-1]
+    risk = sl_atr * f.atr.iloc[-1]
     sl, tp = px - d * risk, px + d * tp_r * risk
     out = [head(d, f"{tf.upper()} · {s}/10"), levels(px, sl, tp), why(f.iloc[-1], d, {k: p[k] > 0 for k in p.index}),
            structure(f.iloc[-1]), WARN]
@@ -333,7 +337,7 @@ def daily(con, now):
         send(f"⚠️ {DAILY_AT} {day[8:]}/{day[5:7]}: không có tín hiệu, bot chạy lúc {vn:%H:%M} (quá khung "
              f"{DAILY_AT}-{(t0 + pd.Timedelta(minutes=59)):%H:%M}), ngày bị bỏ")
         return
-    out, c = make_call(now, DAILY_TF, DAILY_TP_R)
+    out, c = make_call(now, DAILY_TF, DAILY_TP_R, DAILY_SL_ATR)
     cur = con.execute("""insert into daily (day, time, side, score, entry, sl, tp, risk, status, version, source)
                          values (?,?,?,?,?,?,?,?,'pending',?,?)""",
                       (day, str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], DAILY_VERSION, src()))
@@ -366,7 +370,7 @@ def track(con, now, table):
     """Close open trades of `table` at TP/SL/time exit on closed M1 bars read from the trade's own entry minute.
     Sends the result for sig and daily; /btc journal trades (btc) close silently."""
     for row in con.execute(f"select * from {table} where status in ('open', 'pending')").fetchall():
-        limit = table == "daily" and row["version"] == DAILY_VERSION
+        limit = table == "daily" and row["version"] in DAILY_LIMIT
         fill = None
         if limit:  # limit entry: wait for the fill, track from the fill minute
             fill = pd.Timestamp(row["entry_at"]) if row["entry_at"] else fill_pending(con, now, row)
