@@ -23,8 +23,7 @@ import signals as sg
 SYMBOL = "BTCUSDT"
 TFS = {"1h": 24 * 60, "4h": 72 * 60}  # timeframe -> max hold (minutes), same as backtest.py
 DAILY_AT = "09:30"  # VN time of the automatic daily signal; sent within the following hour
-RESULTS = ("Kết quả luật này (SL 2 ATR): BTC dev −0,016R/lệnh; test mù ETH/SOL/BNB gộp −0,003R/lệnh "
-           "(âm sau phí, reports/blind_test.md)")
+STREAK_FROM = "2026-12-14"  # streak and P&L count daily trades from this VN day (user reset, 2026-12-13)
 DAILY_CLOSE = "23:30"  # VN time: an open daily trade is closed here (P&L only, not a win or a loss)
 # Daily signal = best backtest found (look #28, reports/look28_dev.md): H4 score side, TP 1.5R, limit entry at the price
 # when sent, valid 60 min, filled only when price trades through it; still negative on dev (-0.021R/day)
@@ -56,7 +55,7 @@ def levels(entry, sl, tp):
     return f"Entry {fmt(entry)} · SL {fmt(sl)} · TP {fmt(tp)}"
 
 
-WARN = "⚠️ Đây không phải lời khuyên đầu tư"
+WARN = "⚠️ Mọi Tín Hiệu Đều Dựa trên KỸ Thuật - Đây không phải lời khuyên đầu tư"
 
 
 def why(r, side, flags):
@@ -170,7 +169,8 @@ def streaks(rs):
 
 def streak_text(con):
     """Streak over daily trades closed at TP or SL; trades closed by time only add to the P&L."""
-    rows = con.execute("select coalesce(R_net, R), exit_reason from daily where status='closed' order by id").fetchall()
+    rows = con.execute("select coalesce(R_net, R), exit_reason from daily where status='closed' and day >= ? order by id",
+                       (STREAK_FROM,)).fetchall()
     if not rows:
         return "📈 Chuỗi: chưa có lệnh đóng"
     pnl = sum(r[0] for r in rows)
@@ -342,8 +342,9 @@ def daily(con, now):
                          values (?,?,?,?,?,?,?,?,'pending',?,?)""",
                       (day, str(now), c["side"], c["score"], c["entry"], c["sl"], c["tp"], c["risk"], DAILY_VERSION, src()))
     con.commit()
-    entry = f"Entry limit {fmt(c['entry'])} ({int(LIMIT_LIFE / pd.Timedelta(minutes=1))} phút) · SL {fmt(c['sl'])} · TP {fmt(c['tp'])}"
-    send_logged(con, "daily", cur.lastrowid, "\n".join([f"⏰ {DAILY_AT} · " + out[0], entry, *out[2:-1], streak_text(con), RESULTS, out[-1]]))
+    lines = [out[0], f"Entry limit {fmt(c['entry'])} ({int(LIMIT_LIFE / pd.Timedelta(minutes=1))} phút)",
+             f"· TP {fmt(c['tp'])}", f"· SL {fmt(c['sl'])}", *out[2:-1], streak_text(con), out[-1]]
+    send_logged(con, "daily", cur.lastrowid, "\n".join(lines))
 
 
 def fill_pending(con, now, row):
