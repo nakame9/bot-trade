@@ -97,9 +97,14 @@ def run(k=1.0, long_only=False):
     return pd.DataFrame(out)
 
 
+def locked(text):
+    """The status line itself, not the draft's sentence that quotes it."""
+    return any(line.startswith("Status: LOCKED") for line in text.splitlines())
+
+
 def dev():
     text = REG.read_text(encoding="utf-8") if REG.exists() else ""
-    if "Status: LOCKED" not in text or DEV_REPORT.exists():
+    if not locked(text) or DEV_REPORT.exists():
         sys.exit("refused: registration not locked or dev already run (one run only)")
     t, t2, c = run(), run(k=2.0), run(long_only=True)
     eq = t.R.cumsum()
@@ -208,6 +213,7 @@ def check():
     assert pick(first, {"AAPL": 100, "TSLA": 100, "NVDA": 100}, {}) == ("TSLA", -1, 5 / 98)  # TSLA range 5/98 > NVDA 5/105
     assert pick({"AAPL": (100, 104, 100, 100), "NVDA": (100, 104, 100, 100)}, {"AAPL": 101, "NVDA": 99}, {})[:2] == ("AAPL", -1)  # tie -> AAPL
     assert pick({"AAPL": (100, 102, 99, 99.5)}, {"AAPL": 100}, {"AAPL": 0.6})[1] == 1  # dividend gap is not a drop
+    assert not locked('Status: DRAFT. Locked by\n"Status: LOCKED <date>" after') and locked("# t\n\nStatus: LOCKED 2026-12-24")
     s = 0.02  # entry 100, risk 2: LONG SL 98, TP 102
     R, why = trade([[100, 101, 99, 100.5], [100.5, 102.5, 97, 101], [101, 0, 0, 0]], 1, s)
     assert why == "SL" and abs(R - ((98 * (1 - SLIP) - 100 * (1 + SLIP)) - FEE * (100 * (1 + SLIP) + 98 * (1 - SLIP)) - FUND * 100) / 2) < 1e-9

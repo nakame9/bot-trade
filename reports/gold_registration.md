@@ -1,9 +1,8 @@
 # Gold looks #G1 and #G2: registration
 
-Status: DRAFT (written 2026-12-01, before any gold P&L was computed). It is locked by changing this line to
-"Status: LOCKED <date>" after the #G2 data condition is decided; nothing below changes after that.
-#G2: pending (becomes "#G2: registered" if the fred-check workflow passes 5 consecutive publication days, else
-"#G2: dropped", and #G2 is never run later).
+Status: LOCKED 2026-12-24 (user approved; rules written 2026-12-01 before any gold P&L was computed; nothing below changes).
+#G2: registered
+(2026-12-24: the condition is met, the fred-check workflow passed 15 scheduled runs in a row, 2026-12-03 to 2026-12-23.)
 
 Plan and reasons: discussion_log_18_gold.md (Codex 5 turns, Claude 5 turns, Gemini skipped: out of quota).
 Code: gold.py (`python gold.py check` self-check; `python gold.py dev` runs once and refuses a second run).
@@ -58,3 +57,15 @@ Code: gold.py (`python gold.py check` self-check; `python gold.py dev` runs once
 
 ## Stop
 A look failing dev, or the candidate failing the holdout, ends the gold research. No new looks.
+
+## Check before the lock (2026-12-24, no gold P&L computed)
+- fred-check ran 1 to 19 hours after its planned 02:20 UTC because GitHub delays schedules. What it shows is that a runner can
+  read the vintage; reading it at the exact decision time is not shown and only matters for a forward bot.
+- Sides and ATR rebuilt from data cut at the decision time on 4 dates equal the full-data ones (no look-ahead). Counts equal
+  the ones registered above. The two rules take the same side on 51% of days.
+- The trade engine on driftless random minutes, no costs: LONG +0.025R, SHORT -0.005R, both within +-0.05R of zero.
+- PAXG M1: 1,444 minutes missing, none invalid, 23% of minutes without a trade. Median SL distance 0.95%; an SL or time exit
+  costs 0.063R.
+- The stress gate doubles a maker fee of 0, so it stays 0. Reported next to the gates, not a gate: the same trades with maker
+  0.02% / taker 0.05% (no promo).
+- The lock guards in gold.py now read the status lines only; the draft text itself contained the words they looked for.

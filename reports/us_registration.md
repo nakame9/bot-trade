@@ -1,7 +1,6 @@
 # US stocks look #D1 (intraday momentum): registration
 
-Status: DRAFT (written 2026-12-01, before any #D1 P&L was computed). Locked by changing this line to
-"Status: LOCKED <date>" after the PC dry run (a few sessions, no P&L); nothing below changes after that.
+Status: LOCKED 2026-12-24 (user approved; rules written 2026-12-01 before any #D1 P&L was computed; nothing below changes).
 
 Plan and reasons: discussion_log_19_us_stocks.md, part 19b (Codex 5 turns, Claude 5 turns, Gemini skipped).
 User confirmed the hours (2026-12-01): message 21:31 VN (US summer) / 22:31 VN (US winter), close 23:30 / 00:30 VN.
@@ -40,3 +39,14 @@ LONG on the same symbol, same entry, SL, TP and exit. Also reported: mean of LON
 
 ## Stop
 Failing dev or holdout ends the US research. No new looks.
+
+## Dry run (2026-12-01 to 2026-12-23, checked 2026-12-24, no P&L computed)
+- 16 sessions, 16 messages sent, 15 exits logged. Missing: the exit of 2026-12-01 (first day) and all of 2026-12-23 (the PC
+  was off until 22:57 VN, the message is due at 22:31).
+- Message time after 10:31:00 ET: median 26 s, max 104 s. Half spread of the picks: median 0.21 bp, max 0.42 bp, well under
+  the 2 bp slippage assumed. The taker fee is still unverified.
+- Replaying 4 of the days from Binance M1 gives the logged symbol, side and s exactly.
+- The log holds entry and exit quotes of December 2026, so the author has seen those prices. They are in neither dev nor
+  holdout; a forward test must start after the lock.
+- Yahoo data: 495 full sessions, 494 with a trade; hourly and daily closes agree within 1.1%; no missing or invalid bar.
+  Cost at the median SL distance (3.17%): 0.041R per trade.

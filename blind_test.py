@@ -51,10 +51,11 @@ def exit_of(o, hi, lo, c, d, p, sl, tp, be):
     return n - 1, c[n - 1], "time"
 
 
-def trades(h1, m1, fund, sl_atr, tp_r, be, k=1.0, start=DEV0, end=DEV1):
-    """The bot's daily limit rule with the given exit (look28.limit_trades with SL/TP/breakeven as parameters)."""
+def trades(h1, m1, fund, sl_atr, tp_r, be, k=1.0, start=DEV0, end=DEV1, caller=None):
+    """The bot's daily limit rule with the given exit (look28.limit_trades with SL/TP/breakeven as parameters).
+    caller: optional f -> side Series replacing signals.call (used by ema_test.py)."""
     f = sg.features(h1, fund, look28.TF)
-    side = sg.call(f)[0]
+    side = sg.call(f)[0] if caller is None else caller(f)
     close_t = f.index + pd.Timedelta(look28.TF)
     mt, o, hi, lo, c = m1.index.values, *(m1[x].to_numpy() for x in ("open", "high", "low", "close"))
     ft, fr = fund.index.values, fund.to_numpy()

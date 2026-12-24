@@ -1,7 +1,7 @@
 """Gold looks #G1 (20-session momentum) and #G2 (DFII10 5-obs change), plan in discussion_log_18_gold.md,
 rules in reports/gold_registration.md. Daily 09:30 VN (02:30 UTC) limit, Mon-Fri, close 23:30 VN (16:30 UTC).
   python gold.py check   self-check on synthetic data (no market data)
-  python gold.py live    what /gold answers now (today's #G1/#G2 sides, not validated)
+  python gold.py live    today's #G1/#G2 sides (both failed dev, no longer in the bot)
   python gold.py dev     the single dev run on PAXG spot -> reports/gold_dev.md (refused unless the registration is
                          locked and no dev report exists)"""
 import json
@@ -137,9 +137,14 @@ def stats(t, start, end):
             "win": [f[(f.day >= a) & (f.day < b)].R.sum() for a, b in zip(edges[:-1], edges[1:])]}
 
 
+def has_line(text, start):
+    """A line of the registration itself, not the draft's sentence that quotes it."""
+    return any(line.startswith(start) for line in text.splitlines())
+
+
 def dev():
     text = REG.read_text(encoding="utf-8") if REG.exists() else ""
-    if "Status: LOCKED" not in text or DEV_REPORT.exists():
+    if not has_line(text, "Status: LOCKED") or DEV_REPORT.exists():
         sys.exit("refused: registration not locked or dev already run (one run only)")
     h1 = data.load("PAXGUSDT", "1h", prefix="spot_").loc[:DEV1 - core.H]
     m1 = data.load("PAXGUSDT", "1m", prefix="spot_").loc[:DEV1 - core.M]
@@ -147,7 +152,7 @@ def dev():
     days = sessions(DEV0, DEV1)
     atr = atr_h4(h1)
     looks = {"G1": side_g1(h1, days)}
-    if "#G2: registered" in text:
+    if has_line(text, "#G2: registered"):
         looks["G2"] = side_g2(alfred, days)
     ctrl_side = pd.Series(1, index=days)
     ctrl = trades(m1, atr, ctrl_side)
@@ -156,7 +161,7 @@ def dev():
     lines = ["# Gold dev run (PAXG spot proxy, XAUUSDT costs)", "",
              f"Registration: {REG}. Run once, {pd.Timestamp.now():%Y-%m-%d}. Dev [{DEV0:%Y-%m-%d}, {DEV1:%Y-%m-%d}).", "",
              "| rule | filled | expectancy | PF | max DD | R/day | 2x costs | windows | gates |", "|---|---|---|---|---|---|---|---|---|"]
-    passed = {}
+    passed, extra = {}, []
     for name, side in looks.items():
         side = side[side.index.isin(keep)]
         t = trades(m1, atr, side)
@@ -164,6 +169,9 @@ def dev():
         a = stats(t, DEV0, DEV1)
         t2 = trades(m1, atr, side, k=2.0)
         e2 = t2[t2.filled].R.mean()
+        t3 = trades(m1, atr, side, fee_fn=lambda day: (0.0002, 0.0005))  # report only: the fees assumed before the promo
+        extra.append(f"{name}: with maker 0.02% / taker 0.05% (no promo) {t3[t3.filled].R.mean():+.3f}R; exits "
+                     + ", ".join(f"{w} {n}" for w, n in t[t.filled].why.value_counts().items()))
         g = [a["n"] >= 200, a["exp"] >= 0.10, a["dd"] <= 25, e2 > 0, a["per_day"] > c["per_day"], sum(w > 0 for w in a["win"]) >= 4]
         passed[name] = all(g)
         lines.append(f"| {name} | {a['n']} | {a['exp']:+.3f}R | {a['pf']:.2f} | {a['dd']:.1f}R | {a['per_day']:+.4f} | {e2:+.3f}R | "
@@ -171,7 +179,7 @@ def dev():
     lines.append(f"| control LONG | {c['n']} | {c['exp']:+.3f}R | {c['pf']:.2f} | {c['dd']:.1f}R | {c['per_day']:+.4f} | | "
                  + " ".join(f"{w:+.1f}" for w in c["win"]) + " | |")
     best = next((n for n in ("G1", "G2") if passed.get(n)), None)
-    lines += ["", "Gates: >=200 filled, expectancy >= +0.10R, max DD <= 25R, 2x costs > 0, R/day > control, >=4/5 windows.",
+    lines += [""] + ["Reported, not a gate. " + x for x in extra] + ["", "Gates: >=200 filled, expectancy >= +0.10R, max DD <= 25R, 2x costs > 0, R/day > control, >=4/5 windows.",
               f"**Result: {'candidate for the holdout: ' + best if best else 'no rule passes, gold research stops'}.**", ""]
     DEV_REPORT.write_text("\n".join(lines), encoding="utf-8")
     print("\n".join(lines))
@@ -205,8 +213,7 @@ def dfii10(day):
 
 
 def live(now=None):
-    """/gold: today's #G1 and #G2 sides with SL/TP as distances (the user trades XAU). Not validated: the dev run has
-    not happened (reports/gold_registration.md)."""
+    """Today's #G1 and #G2 sides with SL/TP as distances. Both rules failed dev (reports/gold_dev.md)."""
     now = now or pd.Timestamp.now(tz="UTC")
     day = (now - pd.Timedelta(hours=2)).normalize()  # the session whose 02:00 UTC close is known
     while day.dayofweek >= 5:
@@ -216,7 +223,7 @@ def live(now=None):
     g1 = side_g1(h1, days).get(day, 0)
     c = h1.close.reindex(days + core.H)
     mom = c.iloc[-1] / c.iloc[-1 - LOOKBACK] - 1 if len(c) > LOOKBACK else float("nan")
-    lines = [f"🟡 GOLD · {name} · phiên {day:%d/%m} · chưa kiểm định"]
+    lines = [f"🟡 GOLD · {name} · phiên {day:%d/%m} · luật đã trượt dev"]
     arrow = {1: "🟢 LONG", -1: "🔴 SHORT", 0: "⚪ đứng ngoài"}
     lines.append(f"#G1 momentum 20 phiên ({mom:+.1%}): {arrow[g1]}")
     try:
@@ -266,6 +273,8 @@ def check():
            for i, v in zip(range(1, 6), (2.0, 2.1, 2.1, 2.0, 1.9))]
     g2 = side_g2(obs, pd.DatetimeIndex([pd.Timestamp("2026-01-07", tz="UTC"), pd.Timestamp("2026-01-06", tz="UTC")]))
     assert list(g2) == [1, 0], g2  # 07/01 02:30 UTC -> V = 05/01 (Chicago 06/01 evening): 5 obs, 1.9 - 2.0 < 0 -> LONG
+    draft = 'Status: DRAFT. Locked by\n"Status: LOCKED <date>" later\n#G2: pending (becomes "#G2: registered" if'
+    assert not has_line(draft, "Status: LOCKED") and not has_line(draft, "#G2: registered") and has_line("#G2: registered", "#G2: registered")
     assert fees(pd.Timestamp("2026-01-10", tz="UTC")) == (0.0002, 0.0005) and fees(pd.Timestamp("2026-04-01", tz="UTC")) == (0.0, 0.0004)
     print("ok")
 

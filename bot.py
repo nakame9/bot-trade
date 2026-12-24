@@ -3,7 +3,7 @@ Needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the environment.
   python bot.py test        send one sample message
   python bot.py tick        one check of the H1/H4 signals (every minute)
   python bot.py cron        daily DAILY_AT signal + its tracking (GitHub Actions, .github/workflows/signal.yml)
-  python bot.py loop        H1/H4 signals every minute and answer /btc, /gold (the daily signal runs in cron)
+  python bot.py loop        H1/H4 signals every minute and answer /btc (the daily signal runs in cron)
   python bot.py status [4h] print what /btc [1h|4h] would answer"""
 import json
 import os
@@ -502,17 +502,12 @@ if __name__ == "__main__":
                 if time.time() >= next_tick:
                     tick()
                     kick_cron()
-                    import us
-                    us.tick(send)  # US #D1 dry run: 10:31 ET message, 12:30 ET bid/ask log (data/us/dryrun.csv)
                     next_tick = time.time() - time.time() % 60 + 65  # 5 s after the next minute
                 for u in updates(offset, max(1, int(next_tick - time.time()))):  # waits here, answers /btc at once
                     offset = u["update_id"] + 1
                     tf = btc_tf(u, chat, time.time())
                     if tf:
                         send(status(tf=tf))
-                    elif (command(u, chat, time.time()) or [""])[0] == "/gold":
-                        import gold
-                        send(gold.live())
             except KeyboardInterrupt:
                 raise
             except Exception:  # network blip, bad reply or a bug: log it and keep the bot alive

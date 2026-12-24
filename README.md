@@ -1,7 +1,7 @@
 # bot-trade
 
 Telegram signal bot for BTCUSDT (Binance USDⓈ-M perpetual), with the research behind it.
-**Paper only: it sends signals and tracks them, it places no orders. No rule has an edge after costs** (34 looks, see
+**Paper only: it sends signals and tracks them, it places no orders. No rule has an edge after costs that held on new data** (35 looks, one on US stocks, two on gold, see
 below). Not financial advice.
 
 ## What runs
@@ -47,6 +47,9 @@ closed at TP or SL; 23:30 closes only add to the P&L.
 | 34 | User's SD indicator (Pine as written), H4, one position, 24h | -0.076R over 889 trades, worse than the reverse side; fails 5/6. Last BTC look (discussion 20 stop rule) | `reports/look34_dev.md` |
 | exits | 24 SL/TP/breakeven exits for the daily rule on BTC dev; pick SL 2.0 ATR TP 1.5R | -0.016R (bot -0.021R); **runs in the bot** | `reports/blind_search_btc.md` |
 | blind | Daily rule on ETH/SOL/BNB (never used): bot exit vs pick | pooled -0.009R vs -0.003R, fails | `reports/blind_test.md` |
+| 35 | Donchian 20/10 (look 17, unchanged) on the 20 largest coins, D1, spot, long only | dev +0.475R over 642 trades, passes 9/9 gates, mostly from 2020-21; **holdout 2026 -0.024R over 104 trades, fails** (no better than buying any day). Stopped | `reports/look35_dev.md`, `reports/look35_holdout.md` |
+| D1 (US) | One intraday trade a day on 8 US stock/ETF perps, side of the first hour, 10:30-12:30 ET | -0.023R over 494 trades (gross +0.021R), fails 3/6 gates. US research stopped | `reports/us_dev.md` |
+| G1 / G2 (gold) | 09:30 VN limit, closed 23:30, on PAXG 2020-25: 20-session momentum / 10-year real yield change | G1 -0.132R over 1129 trades, G2 -0.064R over 1084 (always LONG -0.052R); both pass 1/6 gates. Gold research stopped | `reports/gold_dev.md` |
 | holdout | Daily rule (market entry) on 2026 | -0.041R over 365 trades, matches dev | `reports/holdout_daily.md` |
 
 Costs are the main problem: gross about +0.03R per trade against 0.06R (H4) to 0.48R (M5) of fees and slippage.
@@ -62,7 +65,7 @@ rule can only be confirmed on forward data: the bot journals every trade with ne
 | `core.py` | Indicators and the M1 trade simulator used by every backtest |
 | `data.py` | Binance REST download (H1, M1, funding) into `data/` (gitignored) |
 | `collect.py` | Binance public-data copy for the `market-data` branch |
-| `backtest.py`, `daily_backtest.py`, `look27.py` ... `look33.py`, `holdout_daily.py` | Research runs, one per look |
+| `backtest.py`, `daily_backtest.py`, `look27.py` ... `look35.py`, `blind_test.py`, `ema_test.py`, `us.py`, `gold.py`, `holdout_daily.py` | Research runs, one per look |
 | `test_core.py` | Tests: `python test_core.py`; also `python signals.py` and `python look31.py check` |
 | `discussion_log_16_*.md`, `discussion_log_17_*.md` | Planning discussions (Codex, Claude; Gemini out of quota) |
 
